@@ -88,14 +88,17 @@
   }
 
   function load(year) {
-    return call('load', { year: year || S.year }).then(function (o) {
+    return call('load', { year: year || S.year }).then(applyLoad);
+  }
+  function applyLoad(o) {
+    {
       S.settings = o.settings; S.years = o.years; S.year = o.year;
       applyDigits(S.settings.digits === 'عربية' ? 'latin' : 'hindi');
       S.students = o.students || []; S.grades = o.grades || {}; S.sections = o.sections || {};
       $('#brandSchool').textContent = S.settings.school;
       $('#brandSub').textContent = S.settings.subject + ' · ' + S.settings.grade;
       return o;
-    });
+    }
   }
 
   /* ===== الدخول ===== */
@@ -123,18 +126,20 @@
   }
   function tryLogin(pin) {
     API.setPin(pin);
-    call('login').then(function () {
+    call('login').then(function (o) {
       S.pin = pin;
       try { sessionStorage.setItem('tadmur-pin', pin); } catch (e) {}
-      return enterApp();
+      return enterApp(o);
     }).catch(function (e) {
       entered = ''; paintDots();
       $('#lgErr').textContent = H(e.message);
       var lg = $('#lg'); lg.classList.remove('shake'); void lg.offsetWidth; lg.classList.add('shake');
     });
   }
-  function enterApp() {
-    return load().then(function () {
+  function enterApp(pre) {
+    /* إذا جاءت البيانات مع الدخول نستعملها مباشرة دون طلب ثانٍ */
+    var p = pre && pre.students ? Promise.resolve(applyLoad(pre)) : load();
+    return p.then(function () {
       $('#login').classList.add('hide');
       $('#app').hidden = false;
       $('#demoBanner').hidden = !API.demo;
@@ -877,7 +882,7 @@
   try { saved = sessionStorage.getItem('tadmur-pin') || ''; } catch (e) {}
   if (saved) {
     API.setPin(saved);
-    call('login').then(function () { S.pin = saved; return enterApp(); }).catch(function () { try { sessionStorage.removeItem('tadmur-pin'); } catch (e) {} });
+    call('login').then(function (o) { S.pin = saved; return enterApp(o); }).catch(function () { try { sessionStorage.removeItem('tadmur-pin'); } catch (e) {} });
   }
   window.__app = { S: S, go: go };
 })();
