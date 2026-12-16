@@ -13,15 +13,20 @@ var API = (function () {
     if (demo) {
       p = new Promise(function (res) { setTimeout(function () { res(DemoServer.post(body)); }, 120); });
     } else {
+      /* إذا لم يصل رد خلال دقيقة نوقف الانتظار */
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 60000);
       p = fetch(url, {
         method: 'POST',
+        signal: ctl ? ctl.signal : undefined,
         headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // بدون preflight
         body: body,
         redirect: 'follow'
       }).then(function (r) {
         if (!r.ok) throw new Error('net');
         return r.json();
-      }).catch(function (e) {
+      }).then(function (o) { clearTimeout(timer); return o; }, function (e) {
+        clearTimeout(timer);
         var err = new Error('تعذّر الاتصال بالخادم. تأكدي من الإنترنت ثم حاولي مرة أخرى.');
         err.code = 'NET';
         throw err;
@@ -37,7 +42,7 @@ var API = (function () {
     });
   }
 
-  /* إيقاظ السكربت مبكراً أثناء كتابة الرمز حتى يكون جاهزاً عند الدخول */
+  /* عند فتح الصفحة: الخادم يقرأ البيانات ويجهّزها أثناء كتابة الرمز */
   function warm() {
     if (demo) return;
     try { fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(function () {}); } catch (e) {}

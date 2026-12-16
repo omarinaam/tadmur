@@ -18,6 +18,7 @@ var DemoServer = (function () {
   function Sheet(d) { this.d = d; }
   Sheet.prototype.getLastRow = function () { var n = 0; this.d.forEach(function (r, i) { if (r && r.some(function (v) { return v !== '' && v != null; })) n = i + 1; }); return n; };
   Sheet.prototype.getLastColumn = function () { var n = 0; this.d.forEach(function (r) { (r || []).forEach(function (v, j) { if (v !== '' && v != null) n = Math.max(n, j + 1); }); }); return n; };
+  Sheet.prototype.getDataRange = function () { return new Range(this, 1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); };
   Sheet.prototype.getRange = function (r, c, nr, nc) { return new Range(this, r, c, nr || 1, nc || 1); };
   Sheet.prototype.setFrozenRows = Sheet.prototype.setRightToLeft = Sheet.prototype.insertRowsAfter = Sheet.prototype.insertColumnsAfter = function () {};
   Sheet.prototype.getName = function () { return ''; };
@@ -79,7 +80,10 @@ var DemoServer = (function () {
   }
   
   /* ===== نقاط الدخول ===== */
+  /* الموقع يستدعي هذا الرابط عند فتح الصفحة: نقرأ البيانات ونجهّزها أثناء كتابة الرمز.
+     لا يُعاد أي شيء من البيانات هنا. */
   function doGet() {
+    try { prepare_(); } catch (e) {}
     return json_({ ok: true, msg: 'خادم نظام الدرجات يعمل. افتحي الموقع لاستخدامه.' });
   }
   
@@ -99,28 +103,49 @@ var DemoServer = (function () {
   }
   
   function handle_(req) {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    /* فحص الأوراق مرة كل ٦ ساعات فقط بدل كل طلب (للسرعة) */
-    var cache = CacheService.getScriptCache();
-    if (!cache.get('sheetsOk')) { ensureSheets_(ss); cache.put('sheetsOk', '1', 21600); }
-    checkPin_(ss, req.pin);
     var a = req.action;
-    var readOnly = { login: 1, load: 1 };
-    if (readOnly[a]) return ACTIONS[a](ss, req);
-    if (!ACTIONS[a]) throw new Error('عملية غير معروفة');
+    if (a === 'login') return login_(req);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var settings = getSettings_(ss);
+    checkPin_(settings.pin, req.pin);
+    if (a === 'load') return load_(ss, req.year, settings);
+    if (!ACTIONS.hasOwnProperty(a)) throw new Error('عملية غير معروفة');
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(20000)) throw codeErr_('النظام مشغول بحفظ آخر. انتظري لحظات ثم أعيدي الحفظ.', 'BUSY');
     try { return ACTIONS[a](ss, req); }
-    finally { lock.releaseLock(); }
+    finally { newVersion_(); lock.releaseLock(); }
+  }
+  
+  /* ===== تسريع الدخول =====
+     عند فتح الصفحة تُقرأ الأوراق وتوضع النتيجة في الذاكرة المؤقتة، فيجدها الدخول جاهزة.
+     تُستعمل مرة واحدة فقط، وتنتهي بعد ١٠ دقائق، ويلغيها أي حفظ (رقم النسخة). */
+  function snapKey_() { return 'snap' + (CacheService.getScriptCache().get('ver') || '0'); }
+  function newVersion_() { CacheService.getScriptCache().put('ver', String(Date.now()) + Math.random(), 21600); }
+  function readAll_() {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var settings = getSettings_(ss);
+    return { pin: settings.pin, data: load_(ss, '', settings) };
+  }
+  function prepare_() {
+    var key = snapKey_();
+    CacheService.getScriptCache().put(key, JSON.stringify(readAll_()), 600);
+  }
+  /* الدخول يعيد البيانات مباشرة بطلب واحد */
+  function login_(req) {
+    var cache = CacheService.getScriptCache(), key = snapKey_(), hit = cache.get(key);
+    var all = hit ? JSON.parse(hit) : readAll_();
+    checkPin_(all.pin, req.pin);
+    cache.remove('pinFails');
+    if (hit) cache.remove(key);
+    return all.data;
   }
   
   /* ===== الرمز مع منع التخمين ===== */
-  function checkPin_(ss, pin) {
+  function checkPin_(real, pin) {
     var cache = CacheService.getScriptCache();
     var fails = Number(cache.get('pinFails') || 0);
     if (fails >= 10) throw codeErr_('محاولات كثيرة خاطئة. انتظري ١٠ دقائق ثم حاولي مرة أخرى.', 'LOCK');
-    var real = String(getSettings_(ss).pin);
-    if (String(pin == null ? '' : pin) !== real) {
+    if (String(pin == null ? '' : pin) !== String(real)) {
       cache.put('pinFails', String(fails + 1), 600);
       throw codeErr_('الرمز غير صحيح', 'PIN');
     }
@@ -132,7 +157,24 @@ var DemoServer = (function () {
     ensureSheets_(SpreadsheetApp.getActiveSpreadsheet());
   }
   
+  /* الورقة بالاسم. إذا لم توجد: أول تشغيل ننشئها، وإلا نطلب إرجاعها حتى لا تُستبدل بورقة فارغة */
+  function sheet_(ss, name) {
+    var sh = ss.getSheetByName(name);
+    if (sh) return sh;
+    ensureSheets_(ss);
+    return ss.getSheetByName(name);
+  }
+  
   function ensureSheets_(ss) {
+    var missing = [], hasData = false;
+    Object.keys(SH).forEach(function (k) {
+      var s = ss.getSheetByName(SH[k]);
+      if (!s) missing.push(SH[k]);
+      else if (k !== 'settings' && s.getLastRow() > 1) hasData = true;
+    });
+    if (missing.length && hasData) {
+      throw codeErr_('الورقة «' + missing.join('» و«') + '» غير موجودة في ملف Google Sheet. ربما تغيّر اسمها أو حُذفت. أرجعي الاسم كما كان، أو استرجعيها من سجل الإصدارات في الملف.', 'SHEET');
+    }
     var made = false;
     function sheet(name, head, textCols) {
       var sh = ss.getSheetByName(name);
@@ -158,9 +200,15 @@ var DemoServer = (function () {
   
   /* ===== قراءة/كتابة مساعدة ===== */
   function rows_(sh) {
-    var n = sh.getLastRow(), c = sh.getLastColumn();
-    if (n < 2) return [];
-    return sh.getRange(2, 1, n - 1, c).getValues();
+    return sh.getDataRange().getValues().slice(1);
+  }
+  /* إضافة صفوف في آخر الورقة */
+  function append_(sh, values) { put_(sh, Math.max(sh.getLastRow(), 1) + 1, 1, values); }
+  /* كتابة الصفوف المتغيرة فقط (من أول صف تغيّر إلى آخر صف تغيّر) بدل الورقة كلها */
+  function putChanged_(sh, all, changed) {
+    if (!changed.length) return;
+    var a = Math.min.apply(null, changed), b = Math.max.apply(null, changed);
+    put_(sh, a + 2, 1, all.slice(a, b + 1));
   }
   /* الكتابة مع توسيع الورقة إذا لزم (الورقة الجديدة ١٠٠٠ صف و٢٦ عموداً فقط) */
   function fit_(sh, rows, cols) {
@@ -181,7 +229,7 @@ var DemoServer = (function () {
   function str_(v) { return v == null ? '' : String(v).trim(); }
   
   function getSettings_(ss) {
-    var sh = ss.getSheetByName(SH.settings);
+    var sh = sheet_(ss, SH.settings);
     var vals = rows_(sh), byLabel = {};
     vals.forEach(function (r) { byLabel[str_(r[0])] = r[1]; });
     var o = {};
@@ -190,22 +238,22 @@ var DemoServer = (function () {
   }
   function setSetting_(ss, key, value) {
     var def = SETTING_ROWS.filter(function (d) { return d[0] === key; })[0];
-    var sh = ss.getSheetByName(SH.settings);
+    var sh = sheet_(ss, SH.settings);
     var vals = rows_(sh);
     for (var i = 0; i < vals.length; i++) {
       if (str_(vals[i][0]) === def[1]) { put_(sh, i + 2, 2, [[String(value)]]); return; }
     }
-    put_(sh, sh.getLastRow() + 1, 1, [[def[1], String(value)]]);
+    append_(sh, [[def[1], String(value)]]);
   }
   
   function years_(ss) {
-    return rows_(ss.getSheetByName(SH.years)).map(function (r) { return str_(r[0]); }).filter(String).sort();
+    return rows_(sheet_(ss, SH.years)).map(function (r) { return str_(r[0]); }).filter(String).sort();
   }
   
   function sectionCfg_(ss, year) {
     var o = {};
     Calc.SECTIONS.forEach(function (s) { o[s] = { curve: 0, curveWho: 'fail', round: 'none' }; });
-    rows_(ss.getSheetByName(SH.sections)).forEach(function (r) {
+    rows_(sheet_(ss, SH.sections)).forEach(function (r) {
       if (str_(r[0]) !== year || !o[str_(r[1])]) return;
       o[str_(r[1])] = {
         curve: Number(r[2]) || 0,
@@ -258,39 +306,34 @@ var DemoServer = (function () {
   }
   
   /* ===== العمليات ===== */
+  function load_(ss, wanted, all) {
+    var settings = {};
+    Object.keys(all).forEach(function (k) { if (k !== 'pin') settings[k] = all[k]; });
+    var years = years_(ss);
+    var year = str_(wanted) || settings.currentYear || years[years.length - 1] || '';
+    if (year && years.indexOf(year) < 0) year = years[years.length - 1] || '';
+    var students = [], grades = {};
+    if (year) {
+      rows_(sheet_(ss, SH.students)).forEach(function (r) {
+        if (str_(r[1]) !== year) return;
+        students.push({ id: str_(r[0]), section: str_(r[2]), name: str_(r[3]), active: str_(r[4]) !== 'غير فعالة', note: str_(r[5]) });
+      });
+      var L = gradeLayout_();
+      rows_(sheet_(ss, SH.grades)).forEach(function (r) {
+        if (str_(r[1]) === year) grades[str_(r[0])] = rowToGrades_(r, L);
+      });
+    }
+    return { ok: true, settings: settings, years: years, year: year, students: students, grades: grades, sections: year ? sectionCfg_(ss, year) : {} };
+  }
+  
   var ACTIONS = {
-    /* الدخول يعيد البيانات مباشرة بطلب واحد بدل طلبين */
-    login: function (ss, req) {
-      CacheService.getScriptCache().remove('pinFails');
-      return ACTIONS.load(ss, req);
-    },
-  
-    load: function (ss, req) {
-      var settings = getSettings_(ss); delete settings.pin;
-      var years = years_(ss);
-      var year = str_(req.year) || settings.currentYear || years[years.length - 1] || '';
-      if (year && years.indexOf(year) < 0) year = years[years.length - 1] || '';
-      var students = [], grades = {};
-      if (year) {
-        rows_(ss.getSheetByName(SH.students)).forEach(function (r) {
-          if (str_(r[1]) !== year) return;
-          students.push({ id: str_(r[0]), section: str_(r[2]), name: str_(r[3]), active: str_(r[4]) !== 'غير فعالة', note: str_(r[5]) });
-        });
-        var L = gradeLayout_();
-        rows_(ss.getSheetByName(SH.grades)).forEach(function (r) {
-          if (str_(r[1]) === year) grades[str_(r[0])] = rowToGrades_(r, L);
-        });
-      }
-      return { ok: true, settings: settings, years: years, year: year, students: students, grades: grades, sections: year ? sectionCfg_(ss, year) : {} };
-    },
-  
     createYear: function (ss, req) {
       var y = Calc.toLatin(str_(req.year));
       var m = /^(\d{4})-(\d{4})$/.exec(y);
       if (!m || Number(m[2]) !== Number(m[1]) + 1) throw new Error('اكتبي السنة بهذا الشكل: ٢٠٢٦-٢٠٢٧');
       if (years_(ss).indexOf(y) >= 0) throw new Error('هذه السنة موجودة من قبل');
-      var sh = ss.getSheetByName(SH.years);
-      put_(sh, sh.getLastRow() + 1, 1, [[y, Utilities.formatDate(new Date(), 'Asia/Baghdad', 'yyyy-MM-dd')]]);
+      var sh = sheet_(ss, SH.years);
+      append_(sh, [[y, Utilities.formatDate(new Date(), 'Asia/Baghdad', 'yyyy-MM-dd')]]);
       setSetting_(ss, 'currentYear', y);
       return { ok: true, year: y, years: years_(ss) };
     },
@@ -299,24 +342,38 @@ var DemoServer = (function () {
       var year = requireYear_(ss, req.year);
       var list = req.students || [];
       if (!list.length) throw new Error('الملف لا يحتوي أسماء');
-      var sh = ss.getSheetByName(SH.students);
-      var existing = rows_(sh);
-      var seen = {}, maxId = 0;
-      existing.forEach(function (r) {
+      var sh = sheet_(ss, SH.students);
+      var seen = {}, byName = {}, inFile = {}, maxId = 0;
+      rows_(sh).forEach(function (r) {
         maxId = Math.max(maxId, Number(r[0]) || 0);
-        if (str_(r[1]) === year) seen[str_(r[2]) + '|' + Calc.nameKey(r[3])] = 1;
+        if (str_(r[1]) !== year) return;
+        var nk = Calc.nameKey(r[3]);
+        seen[str_(r[2]) + '|' + nk] = 1;
+        (byName[nk] = byName[nk] || []).push({ id: str_(r[0]), section: str_(r[2]) });
       });
-      var add = [], skipped = [];
+      /* لا نعيد استعمال رقم طالبة محذوفة ما زالت درجاتها في ورقة الدرجات */
+      rows_(sheet_(ss, SH.grades)).forEach(function (r) { maxId = Math.max(maxId, Number(r[0]) || 0); });
+      list.forEach(function (s) { inFile[Calc.normSection(s.section) + '|' + Calc.nameKey(s.name)] = 1; });
+      var add = [], skipped = [], moved = [];
       list.forEach(function (s) {
         var name = Calc.normName(s.name), sec = Calc.normSection(s.section);
         if (!name || !sec) return;
-        var k = sec + '|' + Calc.nameKey(name);
+        var nk = Calc.nameKey(name), k = sec + '|' + nk;
         if (seen[k]) { skipped.push(name + ' (' + sec + ')'); return; }
         seen[k] = 1;
+        /* مسجلة في شعبة أخرى، والملف لم يعد يذكرها هناك: طالبة منقولة وليست جديدة */
+        var old = req.sameNameOk ? null : (byName[nk] || []).filter(function (x) { return !x.used && !inFile[x.section + '|' + nk]; })[0];
+        if (old) { old.used = true; moved.push({ id: old.id, name: name, from: old.section, to: sec }); return; }
         add.push([String(++maxId), year, sec, name, s.active === false ? 'غير فعالة' : 'فعالة', Calc.normName(s.note || '')]);
       });
-      if (add.length) put_(sh, sh.getLastRow() + 1, 1, add);
-      return { ok: true, added: add.length, skipped: skipped };
+      if (add.length) append_(sh, add);
+      return { ok: true, added: add.length, skipped: skipped, moved: moved };
+    },
+  
+    /* نقل طالبات إلى شعب أخرى مع درجاتهن (بعد موافقة المدرّسة عند رفع الملف) */
+    moveStudents: function (ss, req) {
+      (req.items || []).forEach(function (x) { ACTIONS.updateStudent(ss, { id: x.id, section: x.to }); });
+      return { ok: true, moved: (req.items || []).length };
     },
   
     addStudent: function (ss, req) {
@@ -324,25 +381,29 @@ var DemoServer = (function () {
       var sec = requireSection_(req.section);
       var name = Calc.normName(req.name);
       if (!name) throw new Error('اكتبي اسم الطالبة');
-      var r = ACTIONS.importStudents(ss, { year: year, students: [{ name: name, section: sec, note: req.note, active: true }] });
+      var r = ACTIONS.importStudents(ss, { year: year, sameNameOk: true, students: [{ name: name, section: sec, note: req.note, active: true }] });
       if (!r.added) throw new Error('هذا الاسم موجود في الشعبة نفسها');
-      var sh = ss.getSheetByName(SH.students);
+      var sh = sheet_(ss, SH.students);
       return { ok: true, id: str_(sh.getRange(sh.getLastRow(), 1, 1, 1).getValues()[0][0]) };
     },
   
     updateStudent: function (ss, req) {
-      var sh = ss.getSheetByName(SH.students);
+      var sh = sheet_(ss, SH.students);
       var vals = rows_(sh), id = str_(req.id);
       for (var i = 0; i < vals.length; i++) {
         if (str_(vals[i][0]) !== id) continue;
-        var r = vals[i].slice(0, ST_HEAD.length);
+        var r = vals[i].slice(0, ST_HEAD.length), before = str_(r[2]) + '|' + Calc.nameKey(r[3]);
         if (req.name !== undefined) { var n = Calc.normName(req.name); if (!n) throw new Error('اكتبي اسم الطالبة'); r[3] = n; }
         if (req.section !== undefined) r[2] = requireSection_(req.section);
         if (req.active !== undefined) r[4] = req.active ? 'فعالة' : 'غير فعالة';
         if (req.note !== undefined) r[5] = Calc.normName(req.note);
+        var after = str_(r[2]) + '|' + Calc.nameKey(r[3]);
+        if (after !== before && vals.some(function (v, n) { return n !== i && str_(v[1]) === str_(r[1]) && str_(v[2]) + '|' + Calc.nameKey(v[3]) === after; })) {
+          throw new Error('يوجد اسم ' + str_(r[3]) + ' في شعبة ' + str_(r[2]) + ' من قبل');
+        }
         put_(sh, i + 2, 1, [r]);
         // تحديث الاسم والشعبة في ورقة الدرجات
-        var gs = ss.getSheetByName(SH.grades), gv = rows_(gs);
+        var gs = sheet_(ss, SH.grades), gv = rows_(gs);
         for (var j = 0; j < gv.length; j++) {
           if (str_(gv[j][0]) === id) { put_(gs, j + 2, 3, [[r[2], r[3]]]); break; }
         }
@@ -357,13 +418,13 @@ var DemoServer = (function () {
       var ex = Calc.exam(req.exam);
       var L = gradeLayout_();
       var stud = {};
-      rows_(ss.getSheetByName(SH.students)).forEach(function (r) { if (str_(r[1]) === year) stud[str_(r[0])] = r; });
-      var gs = ss.getSheetByName(SH.grades);
+      rows_(sheet_(ss, SH.students)).forEach(function (r) { if (str_(r[1]) === year) stud[str_(r[0])] = r; });
+      var gs = sheet_(ss, SH.grades);
       var all = rows_(gs).map(function (r) { while (r.length < L.head.length) r.push(''); return r.slice(0, L.head.length); });
       var idx = {};
       all.forEach(function (r, i) { if (str_(r[1]) === year) idx[str_(r[0])] = i; });
       var cfgs = sectionCfg_(ss, year);
-      var saved = 0;
+      var changed = [];
       (req.rows || []).forEach(function (row) {
         var id = str_(row.id), s = stud[id];
         if (!s) throw new Error('طالبة غير موجودة في هذه السنة');
@@ -391,10 +452,10 @@ var DemoServer = (function () {
         r[2] = str_(s[2]); r[3] = str_(s[3]);
         Object.keys(vals).forEach(function (k) { r[L.map[ex.key][k]] = vals[k]; });
         writeComputed_(r, L, cfgs[str_(s[2])]);
-        saved++;
+        changed.push(i);
       });
-      if (all.length) put_(gs, 2, 1, all);
-      return { ok: true, saved: saved };
+      putChanged_(gs, all, changed);
+      return { ok: true, saved: changed.length };
     },
   
     saveSection: function (ss, req) {
@@ -404,13 +465,13 @@ var DemoServer = (function () {
       if (curve < 0 || curve > 100) throw new Error('عدد درجات الكيرف بين ٠ و١٠٠');
       var who = req.curveWho === 'all' ? 'all' : 'fail';
       var round = ROUND_WORD[req.round] ? req.round : 'none';
-      var sh = ss.getSheetByName(SH.sections), vals = rows_(sh);
+      var sh = sheet_(ss, SH.sections), vals = rows_(sh);
       var line = [year, sec, curve, WHO_WORD[who], ROUND_WORD[round]];
       var done = false;
       for (var i = 0; i < vals.length; i++) {
         if (str_(vals[i][0]) === year && str_(vals[i][1]) === sec) { put_(sh, i + 2, 1, [line]); done = true; break; }
       }
-      if (!done) put_(sh, sh.getLastRow() + 1, 1, [line]);
+      if (!done) append_(sh, [line]);
       recompute_(ss, year, sec);
       return { ok: true, sections: sectionCfg_(ss, year) };
     },
@@ -446,18 +507,18 @@ var DemoServer = (function () {
   
   /* إعادة حساب الأعمدة المحسوبة لشعبة */
   function recompute_(ss, year, sec) {
-    var L = gradeLayout_(), gs = ss.getSheetByName(SH.grades);
+    var L = gradeLayout_(), gs = sheet_(ss, SH.grades);
     var all = rows_(gs);
     if (!all.length) return;
     var cfg = sectionCfg_(ss, year)[sec];
-    var changed = false;
-    all = all.map(function (r) {
+    var changed = [];
+    all = all.map(function (r, i) {
       while (r.length < L.head.length) r.push('');
       r = r.slice(0, L.head.length);
-      if (str_(r[1]) === year && str_(r[2]) === sec) { writeComputed_(r, L, cfg); changed = true; }
+      if (str_(r[1]) === year && str_(r[2]) === sec) { writeComputed_(r, L, cfg); changed.push(i); }
       return r;
     });
-    if (changed) put_(gs, 2, 1, all);
+    putChanged_(gs, all, changed);
   }
   
   return {
