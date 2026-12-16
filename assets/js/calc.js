@@ -19,12 +19,18 @@ var Calc = (function () {
     ];
   }
 
+  /* opt: امتحان نظري ثالث اختياري للفصل. يُحتسب أعلى امتحانين نظري من الثلاثة ويُترك الأقل.
+     sem: شهرا الفصل اللذان يدخل معهما */
+  function thirdParts() { return [{ k: 't', label: 'نظري', max: 60, status: false }]; }
+
   var EXAMS = [
     { key: 'm1', name: 'الفصل الأول · الشهر الأول', short: 'الفصل ١ الشهر ١', parts: monthParts() },
     { key: 'm2', name: 'الفصل الأول · الشهر الثاني', short: 'الفصل ١ الشهر ٢', parts: monthParts() },
+    { key: 'x1', name: 'الفصل الأول · الامتحان النظري الثالث', short: 'الفصل ١ الثالث', parts: thirdParts(), opt: true, sem: ['m1', 'm2'] },
     { key: 'mid', name: 'امتحان نصف السنة', short: 'نصف السنة', parts: bigParts() },
     { key: 'm3', name: 'الفصل الثاني · الشهر الأول', short: 'الفصل ٢ الشهر ١', parts: monthParts() },
     { key: 'm4', name: 'الفصل الثاني · الشهر الثاني', short: 'الفصل ٢ الشهر ٢', parts: monthParts() },
+    { key: 'x2', name: 'الفصل الثاني · الامتحان النظري الثالث', short: 'الفصل ٢ الثالث', parts: thirdParts(), opt: true, sem: ['m3', 'm4'] },
     { key: 'fin', name: 'الامتحان النهائي', short: 'النهائي', parts: bigParts() }
   ];
 
@@ -69,6 +75,26 @@ var Calc = (function () {
   function roundHalfUp(x) { return Math.floor(x + 0.5 + 1e-9); }
 
   function semester(a, b) { return isNum(a) && isNum(b) ? round2((a + b) / 2) : null; }
+  /* درجة النظري في امتحان: الغائبة صفر، والفارغة أو المؤجلة null */
+  function theory(rec) {
+    if (!rec) return null;
+    if (rec.ts === 'a') return 0;
+    return present(rec.t) && isFinite(Number(rec.t)) ? Number(rec.t) : null;
+  }
+  /* أعلى امتحانين من ثلاثة. drop: المتروك ('a' الشهر الأول، 'b' الشهر الثاني، 'x' الثالث)، avg: معدل المحتسب من ٦٠ */
+  function bestTheory(a, b, x) {
+    if (!isNum(a) || !isNum(b)) return { drop: null, avg: null };
+    if (!isNum(x)) return { drop: null, avg: round2((a + b) / 2) };
+    var drop = Math.min(a, b) >= x ? 'x' : a <= b ? 'a' : 'b';
+    return { drop: drop, avg: round2((a + b + x - Math.min(a, b, x)) / 2) };
+  }
+  /* معدل الفصل مع الامتحان الثالث إن وُجد. العملي والنشاط لا يتغيران */
+  function semesterBest(total1, total2, rec1, rec2, recX) {
+    var base = semester(total1, total2), x = theory(recX);
+    if (base === null || x === null) return base;
+    var low = Math.min(theory(rec1), theory(rec2));
+    return x > low ? round2((total1 + total2 - low + x) / 2) : base;
+  }
   function sai(f1, mid, f2) {
     return isNum(f1) && isNum(mid) && isNum(f2) ? roundHalfUp((f1 + mid + f2) / 3) : null;
   }
@@ -93,8 +119,10 @@ var Calc = (function () {
     grades = grades || {}; cfg = cfg || {};
     var r = {};
     EXAMS.forEach(function (e) { r[e.key] = examTotal(e.key, grades[e.key]); });
-    r.f1 = semester(r.m1, r.m2);
-    r.f2 = semester(r.m3, r.m4);
+    r.f1 = semesterBest(r.m1, r.m2, grades.m1, grades.m2, grades.x1);
+    r.f2 = semesterBest(r.m3, r.m4, grades.m3, grades.m4, grades.x2);
+    r.f1up = r.f1 !== semester(r.m1, r.m2); /* ارتفع بسبب الامتحان الثالث */
+    r.f2up = r.f2 !== semester(r.m3, r.m4);
     r.sai = sai(r.f1, r.mid, r.f2);
     r.finCurved = curve(r.fin, cfg.curve, cfg.curveWho);
     r.curved = isNum(r.fin) && r.finCurved !== r.fin;
@@ -196,7 +224,7 @@ var Calc = (function () {
   return {
     SECTIONS: SECTIONS, EXAMS: EXAMS, STATUS_WORD: STATUS_WORD, exam: exam,
     examTotal: examTotal, hasPostponed: hasPostponed, waitingPostponed: waitingPostponed,
-    round2: round2, roundHalfUp: roundHalfUp, semester: semester, sai: sai, isFail: isFail,
+    round2: round2, roundHalfUp: roundHalfUp, semester: semester, theory: theory, bestTheory: bestTheory, sai: sai, isFail: isFail,
     curve: curve, finalGrade: finalGrade, applyRound: applyRound, studentResult: studentResult,
     toHindi: toHindi, toLatin: toLatin, toWestern: toWestern, setDigits: setDigits, getDigits: getDigits, parseNum: parseNum, fmt: fmt, validPart: validPart,
     normName: normName, nameKey: nameKey, normSection: normSection, parseStudentRows: parseStudentRows,

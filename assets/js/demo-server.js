@@ -68,6 +68,7 @@ var DemoServer = (function () {
     var map = {};
     Calc.EXAMS.forEach(function (e) {
       map[e.key] = {};
+      if (e.opt) return;
       e.parts.forEach(function (p) {
         map[e.key][p.k] = head.length; head.push(e.name + ' - ' + p.label);
         if (p.status) { map[e.key][p.k + 's'] = head.length; head.push(e.name + ' - حالة ' + p.label); }
@@ -76,6 +77,8 @@ var DemoServer = (function () {
     });
     var comp = {};
     COMPUTED.forEach(function (c) { comp[c[0]] = head.length; head.push(c[1]); });
+    /* الامتحان الثالث في آخر الورقة حتى لا تتحرك الأعمدة الموجودة */
+    Calc.EXAMS.forEach(function (e) { if (e.opt) { map[e.key].t = head.length; head.push(e.name); } });
     return { head: head, map: map, comp: comp };
   }
   
@@ -127,12 +130,17 @@ var DemoServer = (function () {
     return { pin: settings.pin, data: load_(ss, '', settings) };
   }
   function prepare_() {
-    var key = snapKey_();
-    CacheService.getScriptCache().put(key, JSON.stringify(readAll_()), 600);
+    var cache = CacheService.getScriptCache(), key = snapKey_();
+    cache.put('busy', '1', 15);
+    try { cache.put(key, JSON.stringify(readAll_()), 600); }
+    finally { cache.remove('busy'); }
   }
   /* الدخول يعيد البيانات مباشرة بطلب واحد */
   function login_(req) {
     var cache = CacheService.getScriptCache(), key = snapKey_(), hit = cache.get(key);
+    /* الرمز كُتب بسرعة والتجهيز ما زال يعمل: ننتظر نتيجته بدل قراءة الأوراق من البداية */
+    for (var i = 0; !hit && i < 20 && cache.get('busy'); i++) { Utilities.sleep(150); hit = cache.get(key); }
+    if (!hit) hit = cache.get(key);
     var all = hit ? JSON.parse(hit) : readAll_();
     checkPin_(all.pin, req.pin);
     cache.remove('pinFails');
@@ -291,7 +299,7 @@ var DemoServer = (function () {
   
   function writeComputed_(row, L, cfg) {
     var res = Calc.studentResult(rowToGrades_(row, L), cfg);
-    Calc.EXAMS.forEach(function (e) { row[L.map[e.key].total] = res[e.key] === null ? '' : res[e.key]; });
+    Calc.EXAMS.forEach(function (e) { if (!e.opt) row[L.map[e.key].total] = res[e.key] === null ? '' : res[e.key]; });
     COMPUTED.forEach(function (c) { row[L.comp[c[0]]] = res[c[0]] === null || res[c[0]] === undefined ? '' : res[c[0]]; });
   }
   
@@ -454,6 +462,7 @@ var DemoServer = (function () {
         writeComputed_(r, L, cfgs[str_(s[2])]);
         changed.push(i);
       });
+      if (ex.opt) addHead_(gs, L.head);
       putChanged_(gs, all, changed);
       return { ok: true, saved: changed.length };
     },
@@ -504,6 +513,14 @@ var DemoServer = (function () {
       return { ok: true };
     }
   };
+  
+  /* عناوين الأعمدة الجديدة في ورقة أُنشئت قبل إضافة الامتحان الثالث */
+  function addHead_(gs, head) {
+    var n = gs.getLastColumn();
+    if (n >= head.length) return;
+    put_(gs, 1, n + 1, [head.slice(n)]);
+    try { gs.getRange(1, n + 1, 1, head.length - n).setBackground('#13306b').setFontColor('#ffffff'); } catch (e) {}
+  }
   
   /* إعادة حساب الأعمدة المحسوبة لشعبة */
   function recompute_(ss, year, sec) {
