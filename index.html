@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d232b">
+<meta name="robots" content="noindex,nofollow">
+<title>درجات الحاسوب · ثانوية تدمر للبنات</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+<div class="loadbar" id="loadbar"></div>
+
+<div class="login" id="login">
+ <div class="lg" id="lg">
+  <h1 class="ttl" id="lgSchool">ثانوية تدمر للبنات</h1>
+  <p style="margin:0 0 14px;font-size:19px;color:var(--ink)">مادة الحاسوب</p>
+  <p class="muted" style="margin:0">أدخلي الرمز</p>
+  <div class="dots" id="dots"><i></i><i></i><i></i><i></i></div>
+  <div class="pad" id="pad"></div>
+  <div class="err-txt" id="lgErr" role="alert"></div>
+  <p class="note" id="lgDemo" hidden>نسخة تجريبية: الرمز ١٢٣٤، والبيانات تُحفظ في هذا المتصفح فقط.</p>
+ </div>
+</div>
+
+<div class="app" id="app" hidden>
+ <nav class="side" id="nav">
+  <div class="brand"><div class="sch" id="brandSchool">ثانوية تدمر للبنات</div><div class="sub" id="brandSub">الحاسوب · الثاني المتوسط</div></div>
+ </nav>
+ <main id="main">
+  <div class="banner" id="demoBanner" hidden>نسخة تجريبية: البيانات محفوظة في هذا المتصفح فقط ولا تصل إلى Google Sheet.</div>
+  <section class="view" id="v-home"></section>
+  <section class="view" id="v-year"></section>
+  <section class="view" id="v-students"></section>
+  <section class="view" id="v-grades"></section>
+  <section class="view" id="v-results"></section>
+  <section class="view" id="v-curve"></section>
+  <section class="view" id="v-reports"></section>
+  <section class="view" id="v-settings"></section>
+  <div class="foot-site">designed by OMAR INAAM</div>
+ </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/js/config.js"></script>
+<script src="assets/js/calc.js"></script>
+<script src="assets/js/demo-server.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/vendor/xlsx.full.min.js" defer></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>

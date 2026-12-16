@@ -1,0 +1,883 @@
+/* نظام درجات الحاسوب — ثانوية تدمر للبنات · designed by OMAR INAAM */
+(function () {
+  'use strict';
+  var C = Calc, H = C.toHindi, F = C.fmt;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var coll = new Intl.Collator('ar');
+
+  var SEC_COLOR = { 'أ': 'var(--A)', 'ب': 'var(--B)', 'ج': 'var(--C)' };
+  var SEC_KEY = { 'أ': 'A', 'ب': 'B', 'ج': 'C' };
+
+  var S = {
+    pin: '', settings: {}, years: [], year: '', students: [], grades: {}, sections: {},
+    sec: 'أ', exam: 'm1', rexam: 'm1', view: 'home', filter: 'all', draft: null, dirty: false,
+    newYear: null, parsed: null, search: ''
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
+  }
+  function E(s) { return esc(H(s)); }
+
+  /* ===== أدوات عامة ===== */
+  var busyCount = 0;
+  function busy(on) { busyCount += on ? 1 : -1; $('#loadbar').classList.toggle('on', busyCount > 0); }
+  var toastT;
+  function toast(msg, err) {
+    var t = $('#toast'); t.textContent = H(msg); t.classList.toggle('err', !!err); t.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('on'); }, err ? 5000 : 2800);
+  }
+  var call;
+  call = function (action, data, btn) {
+    busy(true); if (btn) btn.classList.add('busy');
+    function done() { busy(false); if (btn) btn.classList.remove('busy'); }
+    return API.call(action, data).then(function (o) { done(); return o; }, function (e) {
+      done();
+      if (e.code === 'PIN' && action !== 'login') { toast('انتهت الجلسة، أدخلي الرمز مرة أخرى', true); setTimeout(logout, 900); }
+      throw e;
+    });
+  };
+  function fail(e) { toast(e && e.message || 'حدث خطأ', true); }
+
+  function icon(name) {
+    var p = {
+      home: '<path d="M3 11 12 4l9 7v9H3z"/><path d="M9 20v-6h6v6"/>',
+      students: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/>',
+      grades: '<path d="M4 20h16"/><path d="M14.5 4.5l5 5L9 20H4v-5z"/>',
+      results: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+      reports: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+      curve: '<path d="M3 19c3.2 0 4.2-13 9-13s5.8 13 9 13"/><path d="M3 19h18M12 6v13"/>',
+      search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+      edit: '<path d="M14.5 4.5l5 5L9 20H4v-5z"/>',
+      xls: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8l6 8M15 8l-6 8"/>',
+      lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+      digits: '<path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16"/>',
+      logout: '<path d="M10 4H5v16h5"/><path d="M14 8l-4 4 4 4M10 12h10"/>',
+      print: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>'
+    }[name];
+    return '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">' + p + '</svg>';
+  }
+
+  function setAccent(sec) {
+    var c = SEC_COLOR[sec] || 'var(--A)';
+    document.documentElement.style.setProperty('--accent', c);
+    document.documentElement.style.setProperty('--tint', 'color-mix(in srgb, ' + c + ' 14%, var(--card))');
+  }
+
+  /* ===== البيانات ===== */
+  function activeIn(sec) {
+    return S.students.filter(function (s) { return s.section === sec && s.active; })
+      .sort(function (a, b) { return coll.compare(a.name, b.name); });
+  }
+  function allIn(sec) {
+    return S.students.filter(function (s) { return s.section === sec; })
+      .sort(function (a, b) { return coll.compare(a.name, b.name); });
+  }
+  function cfg(sec) { return S.sections[sec] || { curve: 0, curveWho: 'fail', round: 'none' }; }
+  function result(st) { return C.studentResult(S.grades[st.id] || {}, cfg(st.section)); }
+  function examState(sec, key) {
+    var list = activeIn(sec), entered = 0, complete = 0;
+    list.forEach(function (s) {
+      var rec = (S.grades[s.id] || {})[key];
+      if (rec) entered++;
+      if (C.examTotal(key, rec) !== null) complete++;
+    });
+    return { n: list.length, entered: entered, complete: complete, done: list.length > 0 && complete === list.length };
+  }
+
+  function load(year) {
+    return call('load', { year: year || S.year }).then(function (o) {
+      S.settings = o.settings; S.years = o.years; S.year = o.year;
+      applyDigits(S.settings.digits === 'عربية' ? 'latin' : 'hindi');
+      S.students = o.students || []; S.grades = o.grades || {}; S.sections = o.sections || {};
+      $('#brandSchool').textContent = S.settings.school;
+      $('#brandSub').textContent = S.settings.subject + ' · ' + S.settings.grade;
+      return o;
+    });
+  }
+
+  /* ===== الدخول ===== */
+  var entered = '';
+  function initLogin() {
+    var pad = $('#pad');
+    pad.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(function (x) {
+      if (x === '') return '<span></span>';
+      return '<button type="button" data-k="' + x + '" aria-label="' + (x === '⌫' ? 'مسح' : x) + '">' + (x === '⌫' ? x : H(x)) + '</button>';
+    }).join('');
+    pad.addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) key(b.dataset.k); });
+    document.addEventListener('keydown', function (e) {
+      if ($('#login').classList.contains('hide')) return;
+      var k = C.toLatin(e.key);
+      if (/^\d$/.test(k)) key(k); else if (e.key === 'Backspace') key('⌫');
+    });
+    if (API.demo) $('#lgDemo').hidden = false;
+  }
+  function paintDots() { $$('#dots i').forEach(function (d, i) { d.classList.toggle('f', i < entered.length); }); }
+  function key(k) {
+    if (k === '⌫') entered = entered.slice(0, -1);
+    else if (entered.length < 4) entered += k;
+    paintDots(); $('#lgErr').textContent = '';
+    if (entered.length === 4) tryLogin(entered);
+  }
+  function tryLogin(pin) {
+    API.setPin(pin);
+    call('login').then(function () {
+      S.pin = pin;
+      try { sessionStorage.setItem('tadmur-pin', pin); } catch (e) {}
+      return enterApp();
+    }).catch(function (e) {
+      entered = ''; paintDots();
+      $('#lgErr').textContent = H(e.message);
+      var lg = $('#lg'); lg.classList.remove('shake'); void lg.offsetWidth; lg.classList.add('shake');
+    });
+  }
+  function enterApp() {
+    return load().then(function () {
+      $('#login').classList.add('hide');
+      $('#app').hidden = false;
+      $('#demoBanner').hidden = !API.demo;
+      go(S.years.length ? 'home' : 'year', true);
+    }).catch(fail);
+  }
+  function logout() {
+    try { sessionStorage.removeItem('tadmur-pin'); } catch (e) {}
+    S.dirty = false;
+    location.reload();
+  }
+
+  /* ===== التنقل ===== */
+  var LABELS = { home: 'الرئيسية', students: 'الطالبات', grades: 'الدرجات', results: 'النتائج', curve: 'الكيرف', reports: 'التقارير', settings: 'الإعدادات' };
+  function initNav() {
+    var nav = $('#nav');
+    nav.insertAdjacentHTML('beforeend', Object.keys(LABELS).map(function (k) {
+      return '<button type="button" data-go="' + k + '">' + icon(k) + LABELS[k] + '</button>';
+    }).join('') + '<div class="foot">designed by OMAR INAAM</div>');
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-go]'); if (!b) return;
+      e.preventDefault(); go(b.dataset.go);
+    });
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-s]'); if (!b) return;
+      if (!leaveOk()) return;
+      S.sec = b.dataset.s; S.stuAll = false; S.draft = null; setAccent(S.sec); render();
+    });
+    window.addEventListener('beforeunload', function (e) { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+  }
+  function leaveOk() {
+    if (!S.dirty) return true;
+    if (window.confirm('عندك درجات لم تُحفظ بعد. هل تريدين تركها بدون حفظ؟')) { S.dirty = false; S.draft = null; return true; }
+    return false;
+  }
+  function go(view, force) {
+    if (!force && view !== S.view && !leaveOk()) return;
+    if (view !== 'grades') S.draft = null;
+    S.view = view;
+    $$('.view').forEach(function (v) { v.classList.toggle('on', v.id === 'v-' + view); });
+    $$('#nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.go === view || (view === 'year' && b.dataset.go === 'home')); });
+    render();
+    window.scrollTo(0, 0);
+  }
+  function render() {
+    setAccent(S.sec);
+    ({ home: rHome, year: rYear, students: rStudents, grades: rGrades, results: rResults, curve: rCurve, reports: rReports, settings: rSettings })[S.view]();
+  }
+
+  function secBtns(withAll) {
+    var all = withAll && S.stuAll;
+    return '<div class="sec" data-sec>' + C.SECTIONS.map(function (s) {
+      return '<button type="button" data-s="' + s + '" class="' + (s === S.sec && !all ? 'on' : '') + '">شعبة ' + s + '</button>';
+    }).join('') + (withAll ? '<button type="button" id="sall" class="all' + (all ? ' on' : '') + '" title="جميع الطالبات في كل الشعب">الكل</button>' : '') + '</div>';
+  }
+  function yearPill() {
+    if (!S.years.length) return '';
+    return '<label class="pill">السنة <select class="ysel" id="ysel">' + S.years.slice().reverse().map(function (y) {
+      return '<option value="' + esc(y) + '"' + (y === S.year ? ' selected' : '') + '>' + E(y) + '</option>';
+    }).join('') + '</select></label>';
+  }
+  document.addEventListener('change', function (e) {
+    if (e.target.id !== 'ysel') return;
+    var y = e.target.value;
+    if (!leaveOk()) { e.target.value = S.year; return; }
+    load(y).then(render).catch(fail);
+  });
+  function noYear(view) {
+    view.innerHTML = '<header class="top"><h1>' + LABELS[S.view] + '</h1></header><div class="panel empty"><h2>لا توجد سنة دراسية بعد</h2><p>ابدئي بإنشاء السنة ورفع أسماء الطالبات.</p><button class="btn" data-go="year">سنة دراسية جديدة</button></div>';
+  }
+
+  /* ===== الرئيسية ===== */
+  function rHome() {
+    var v = $('#v-home');
+    if (!S.years.length) { noYear(v); return; }
+    var cards = C.SECTIONS.map(function (s) {
+      var act = activeIn(s).length, all = allIn(s).length;
+      return '<div class="panel sc" style="color:' + SEC_COLOR[s] + '"><div class="tag" style="background:' + SEC_COLOR[s] + '">' + s + '</div>' +
+        '<div class="lbl">شعبة ' + s + '</div><div class="big" style="color:var(--ink)">' + H(act) + ' <small>طالبة فعّالة</small></div>' +
+        (all > act ? '<div class="steps-l"><span>' + H(all - act) + ' غير فعّالة</span></div>' : '') + '</div>';
+    }).join('');
+
+    var next = '';
+    if (!S.students.length) {
+      next = '<div class="panel next"><div class="t"><div>الخطوة التالية: رفع أسماء الطالبات</div><div class="muted" style="font-size:14px">السنة ' + E(S.year) + ' بلا طالبات بعد</div></div><button class="btn" data-go="year">رفع ملف Excel</button></div>';
+    } else {
+      var target = null;
+      for (var i = 0; i < C.EXAMS.length && !target; i++) {
+        var ex = C.EXAMS[i];
+        var left = C.SECTIONS.filter(function (s) { var st = examState(s, ex.key); return st.n && !st.done; });
+        if (left.length) target = { ex: ex, left: left };
+      }
+      if (target) {
+        var doneS = C.SECTIONS.filter(function (s) { return activeIn(s).length && target.left.indexOf(s) < 0; });
+        var sub = (doneS.length ? 'اكتملت ' + doneS.map(function (s) { return 'شعبة ' + s; }).join(' و') + '، وبقيت ' : 'بقيت ') + target.left.map(function (s) { return 'شعبة ' + s; }).join(' و');
+        next = '<div class="panel next"><div class="t"><div>الخطوة التالية: درجات ' + target.ex.name + '</div><div class="muted" style="font-size:14px">' + sub + '</div></div><button class="btn" id="goNext" data-ex="' + target.ex.key + '" data-sec2="' + target.left[0] + '">إدخال الدرجات</button></div>';
+      } else {
+        next = '<div class="panel next"><div class="t"><div>اكتملت كل الدرجات لهذه السنة</div><div class="muted" style="font-size:14px">يمكنك مراجعة النتائج وطباعة التقارير</div></div><button class="btn" data-go="reports">التقارير</button></div>';
+      }
+    }
+
+    var act = S.students.filter(function (s) { return s.active; });
+    var res = act.map(result);
+    var bars = [['الفصل الأول', 'f1', '--e1'], ['نصف السنة', 'mid', '--e2'], ['الفصل الثاني', 'f2', '--e3']].map(function (b) {
+      var pr = C.passRate(res.map(function (r) { return r[b[1]]; }));
+      return '<div class="pr"><div class="top"><span>' + b[0] + (pr.total ? ' <span class="muted" style="font-size:13px">(' + H(pr.pass) + ' من ' + H(pr.total) + ')</span>' : '') + '</span><b>' + (pr.pct === null ? '<span class="muted" style="font-weight:400">لا درجات بعد</span>' : H(pr.pct) + '٪') + '</b></div><div class="track"><i style="width:' + (pr.pct || 0) + '%;background:var(' + b[2] + ')"></i></div></div>';
+    }).join('');
+
+    v.innerHTML = '<header class="top"><h1>الرئيسية</h1>' + yearPill() + '<button class="btn ghost" data-go="year">سنة دراسية جديدة</button></header>' +
+      '<div class="secs">' + cards + '</div>' + next +
+      '<div class="charts"><div class="panel ch"><h3>نسبة النجاح في الصف</h3><p class="muted cs">من الطالبات الفعّالات اللواتي اكتملت درجاتهن</p>' + bars + '</div></div>';
+    var gn = $('#goNext');
+    if (gn) gn.addEventListener('click', function () { S.exam = gn.dataset.ex; S.sec = gn.dataset.sec2; go('grades'); });
+  }
+
+  /* ===== سنة جديدة ورفع Excel ===== */
+  function yearOptions() {
+    var opts = [], last = S.years[S.years.length - 1];
+    var start;
+    if (last) start = +last.slice(0, 4) + 1;
+    else { var d = new Date(); start = d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1; }
+    for (var i = 0; i < 2; i++) opts.push((start + i) + '-' + (start + i + 1));
+    return opts;
+  }
+  function rYear() {
+    var v = $('#v-year');
+    var ny = S.newYear;
+    var opts = yearOptions().map(function (y) { return '<option value="new:' + y + '">' + E(y) + ' (جديدة)</option>'; }).join('') +
+      S.years.slice().reverse().map(function (y) { return '<option value="old:' + esc(y) + '"' + (ny === y ? ' selected' : '') + '>' + E(y) + ' (موجودة)</option>'; }).join('');
+    var p = S.parsed;
+    var prev = 'ستظهر هنا أعداد كل شعبة قبل الحفظ';
+    if (p) {
+      var cnt = {}; p.students.forEach(function (s) { cnt[s.section] = (cnt[s.section] || 0) + 1; });
+      prev = 'في الملف ' + H(p.students.length) + ' طالبة' + (p.errors.length ? '، و' + H(p.errors.length) + ' صف فيه مشكلة' : '') +
+        '<div class="prev-chips">' + C.SECTIONS.map(function (s) { return '<span style="background:' + SEC_COLOR[s] + '">شعبة ' + s + ': ' + H(cnt[s] || 0) + '</span>'; }).join('') + '</div>' +
+        (p.errors.length ? '<ul class="ylist">' + p.errors.slice(0, 8).map(function (e) { return '<li>' + (e.row ? 'الصف ' + H(e.row) + ': ' : '') + esc(e.msg) + '</li>'; }).join('') + '</ul>' : '');
+    }
+    v.innerHTML = '<header class="top"><h1>سنة دراسية جديدة</h1>' + (S.years.length ? '<button class="btn ghost" data-go="home">رجوع</button>' : '') + '</header>' +
+      '<div class="panel yr">' +
+      '<div class="st"><span class="num">١</span><div class="t"><div>' + (ny ? 'السنة: ' + E(ny) : 'اختاري السنة الدراسية') + '</div><div class="muted" style="font-size:14px">السنوات السابقة تبقى محفوظة وتُفتح من قائمة السنة</div></div>' +
+      (ny ? '<button class="btn ghost" id="ychange">تغيير</button>' : '<select class="big-sel" id="ypick">' + opts + '</select><button class="btn" id="ycreate">متابعة</button>') + '</div>' +
+      '<div class="st' + (ny ? '' : ' dim') + '"><span class="num">٢</span><div class="t"><div>ارفعي ملف أسماء الطالبات</div><div class="muted" style="font-size:14px">أعمدة الملف: اسم الطالبة، الشعبة، الحالة، ملاحظة (مثل ملف طالبات الثاني المتوسط)</div></div>' +
+      '<label class="drop"><input type="file" accept=".xlsx,.xls,.csv" hidden id="yfile"><span>' + (p ? 'اختيار ملف آخر' : 'اختيار ملف Excel') + '</span></label></div>' +
+      '<div class="st' + (p ? '' : ' dim') + '"><span class="num">٣</span><div class="t"><div>راجعي ثم احفظي</div><div class="muted" style="font-size:14px" id="yprev">' + prev + '</div></div>' +
+      '<button class="btn" id="ysave"' + (p && p.students.length ? '' : ' disabled') + '>حفظ الطالبات</button></div>' +
+      '</div>';
+    var yc = $('#ycreate');
+    if (yc) yc.addEventListener('click', function () {
+      var val = $('#ypick').value, y = val.slice(4);
+      if (val.indexOf('old:') === 0) { S.newYear = y; S.parsed = null; load(y).then(rYear).catch(fail); return; }
+      call('createYear', { year: y }, yc).then(function (o) {
+        S.newYear = o.year; S.parsed = null; toast('أُنشئت السنة ' + o.year);
+        return load(o.year);
+      }).then(rYear).catch(fail);
+    });
+    var ch = $('#ychange'); if (ch) ch.addEventListener('click', function () { S.newYear = null; S.parsed = null; rYear(); });
+    $('#yfile').addEventListener('change', function (e) {
+      var f = e.target.files[0]; if (!f) return;
+      readWorkbook(f).then(function (rows) { S.parsed = C.parseStudentRows(rows); rYear(); })
+        .catch(function () { toast('تعذّرت قراءة الملف. تأكدي أنه ملف Excel.', true); });
+    });
+    var sv = $('#ysave');
+    sv.addEventListener('click', function () {
+      if (!S.parsed) return;
+      call('importStudents', { year: S.newYear, students: S.parsed.students }, sv).then(function (o) {
+        var msg = 'أُضيفت ' + H(o.added) + ' طالبة';
+        if (o.skipped.length) msg += '، وتُركت ' + H(o.skipped.length) + ' مكررة';
+        toast(msg);
+        S.parsed = null; var y = S.newYear; S.newYear = null;
+        return load(y);
+      }).then(function () { go('students', true); }).catch(fail);
+    });
+  }
+  function readWorkbook(file) {
+    return new Promise(function (res, rej) {
+      if (!window.XLSX) { rej(new Error('xlsx')); return; }
+      var r = new FileReader();
+      r.onerror = rej;
+      r.onload = function () {
+        try {
+          var wb = XLSX.read(new Uint8Array(r.result), { type: 'array' });
+          var name = wb.SheetNames.indexOf('جميع الطالبات') >= 0 ? 'جميع الطالبات' : null;
+          if (!name) {
+            name = wb.SheetNames.filter(function (n) {
+              var rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' }).slice(0, 15);
+              return rows.some(function (rw) { var t = rw.map(C.normName); return t.indexOf('الشعبة') >= 0; });
+            })[0] || wb.SheetNames[0];
+          }
+          res(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' }));
+        } catch (e) { rej(e); }
+      };
+      r.readAsArrayBuffer(file);
+    });
+  }
+  // للاختبار
+  window.__readRows = function (rows) { S.parsed = C.parseStudentRows(rows); rYear(); };
+
+  /* ===== الطالبات ===== */
+  function rStudents() {
+    var v = $('#v-students');
+    if (!S.years.length) { noYear(v); return; }
+    var all = S.students.slice().sort(function (a, b) { return a.section === b.section ? coll.compare(a.name, b.name) : C.SECTIONS.indexOf(a.section) - C.SECTIONS.indexOf(b.section); });
+    var per = {};
+    v.innerHTML = '<header class="top"><h1>الطالبات</h1>' + yearPill() + '<button class="btn ghost" id="supload">رفع ملف Excel</button><button class="btn" id="sadd">إضافة طالبة</button></header>' +
+      secBtns(true) +
+      '<div class="tools"><label class="search">' + icon('search') + '<input id="ssearch" placeholder="ابحثي باسم الطالبة" value="' + esc(S.search) + '"></label><span class="pill" id="scount"></span></div>' +
+      (all.length ? '<ul class="list panel" id="slist">' + all.map(function (s, i) {
+        per[s.section] = (per[s.section] || 0) + 1;
+        return '<li class="' + (s.active ? '' : 'off') + '" data-id="' + esc(s.id) + '" data-sec="' + esc(s.section) + '" data-n="' + esc(C.nameKey(s.name)) + '"><span class="n">' + H(S.stuAll ? i + 1 : per[s.section]) + '</span>' +
+          '<span class="sb" style="background:' + (SEC_COLOR[s.section] || 'var(--soft)') + '">' + esc(s.section) + '</span><span class="nm">' + esc(s.name) + '</span>' +
+          '<button type="button" class="iconbtn edit" aria-label="تعديل ' + esc(s.name) + '">' + icon('edit') + '</button>' +
+          '<label class="tg" aria-label="فعّالة"><input type="checkbox"' + (s.active ? ' checked' : '') + '></label></li>';
+      }).join('') + '</ul><div class="panel empty" id="snone" hidden><p>لا توجد طالبة بهذا الاسم في أي شعبة.</p></div>'
+        : '<div class="panel empty"><h2>لا توجد طالبات في هذه السنة</h2><p>ارفعي ملف Excel أو أضيفي طالبة.</p></div>');
+    filterList();
+    $('#sall').addEventListener('click', function () { S.stuAll = true; rStudents(); });
+    $('#ssearch').addEventListener('input', function (e) { S.search = e.target.value; filterList(); });
+    $('#supload').addEventListener('click', function () { S.newYear = S.year; S.parsed = null; go('year'); });
+    $('#sadd').addEventListener('click', function () { editSheet(null); });
+    var ul = $('#slist'); if (!ul) return;
+    ul.addEventListener('change', function (e) {
+      var li = e.target.closest('li'), st = byId(li.dataset.id), val = e.target.checked;
+      li.classList.toggle('off', !val);
+      call('updateStudent', { id: st.id, active: val }).then(function () {
+        st.active = val; toast(val ? 'صارت ' + st.name + ' فعّالة' : 'أُلغي تفعيل ' + st.name + '، ودرجاتها محفوظة');
+        rStudents();
+      }).catch(function (err) { e.target.checked = !val; li.classList.toggle('off', val); fail(err); });
+    });
+    ul.addEventListener('click', function (e) { var b = e.target.closest('.edit'); if (b) editSheet(byId(b.closest('li').dataset.id)); });
+  }
+  /* الاسم كاملاً على سطر واحد: يصغر الخط حتى يتسع الاسم بلا نقاط */
+  function fitNames(root) {
+    $$('.list .nm, .nmpill', root).forEach(function (el) {
+      if (!el.offsetParent) return;
+      el.style.fontSize = '';
+      var fs = parseFloat(getComputedStyle(el).fontSize) || 16, n = 0;
+      while (el.scrollWidth > el.clientWidth + 1 && fs > 10 && n++ < 40) { fs -= 0.5; el.style.fontSize = fs + 'px'; }
+    });
+  }
+  var fitT;
+  window.addEventListener('resize', function () { clearTimeout(fitT); fitT = setTimeout(function () { fitNames(document); }, 150); });
+  function filterList() {
+    var q = C.nameKey(S.search), ul = $('#slist'), shown = 0, act = 0;
+    if (!ul) { var c0 = $('#scount'); if (c0) c0.textContent = ''; return; }
+    ul.classList.toggle('wide', !!(S.stuAll || q));
+    $$('#slist li').forEach(function (li) {
+      var ok = (S.stuAll || q || li.dataset.sec === S.sec) && (!q || li.dataset.n.indexOf(q) >= 0);
+      li.hidden = !ok;
+      if (ok) { shown++; if (!li.classList.contains('off')) act++; }
+    });
+    ul.hidden = !shown; $('#snone').hidden = !!shown || !q;
+    fitNames(ul);
+    $('#scount').textContent = q ? H(shown) + ' نتيجة في جميع الشعب' : H(act) + ' فعّالة من ' + H(shown);
+  }
+  function byId(id) { return S.students.filter(function (s) { return s.id === id; })[0]; }
+  function editSheet(st) {
+    var bg = document.createElement('div');
+    bg.className = 'sheet-bg';
+    bg.innerHTML = '<form class="panel sheet" role="dialog" aria-modal="true"><h2>' + (st ? 'تعديل بيانات الطالبة' : 'إضافة طالبة إلى سنة ' + E(S.year)) + '</h2>' +
+      '<label class="row">اسم الطالبة<input name="sname" required value="' + esc(st ? st.name : '') + '"></label>' +
+      '<label class="row">الشعبة<select name="section">' + C.SECTIONS.map(function (s) { return '<option' + ((st ? st.section : S.sec) === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label>' +
+      '<label class="row">ملاحظة (مثل: معيدة)<input name="note" value="' + esc(st ? st.note : '') + '"></label>' +
+      '<div class="err-txt" id="shErr"></div>' +
+      '<div class="acts"><button class="btn" type="submit">حفظ</button><button class="btn ghost" type="button" data-x>إلغاء</button></div></form>';
+    document.body.appendChild(bg);
+    var form = $('form', bg);
+    function close() { bg.remove(); document.removeEventListener('keydown', onKey); }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    document.addEventListener('keydown', onKey);
+    bg.addEventListener('click', function (e) { if (e.target === bg || e.target.closest('[data-x]')) close(); });
+    $('[name=sname]', form).focus();
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var data = { name: $('[name=sname]', form).value, section: $('[name=section]', form).value, note: $('[name=note]', form).value };
+      if (!C.normName(data.name)) { $('#shErr').textContent = 'اكتبي اسم الطالبة'; return; }
+      var btn = $('button[type=submit]', form);
+      var p = st ? call('updateStudent', Object.assign({ id: st.id }, data), btn) : call('addStudent', Object.assign({ year: S.year }, data), btn);
+      p.then(function (o) {
+        if (st) { st.name = C.normName(data.name); st.section = data.section; st.note = C.normName(data.note); }
+        else S.students.push({ id: o.id, name: C.normName(data.name), section: data.section, note: C.normName(data.note), active: true });
+        close();
+        toast(st ? 'حُفظ التعديل' : 'أُضيفت الطالبة');
+        if (data.section !== S.sec) { S.sec = data.section; }
+        rStudents();
+      }).catch(function (err) { $('#shErr').textContent = H(err.message); });
+    });
+  }
+
+  /* ===== إدخال الدرجات ===== */
+  function blankRec(ex) {
+    var r = {}; ex.parts.forEach(function (p) { r[p.k] = null; if (p.status) r[p.k + 's'] = 'h'; }); return r;
+  }
+  function ensureDraft() {
+    if (S.draft && S.draft.sec === S.sec && S.draft.exam === S.exam && S.draft.year === S.year) return;
+    var ex = C.exam(S.exam), d = {};
+    activeIn(S.sec).forEach(function (s) {
+      var rec = (S.grades[s.id] || {})[S.exam];
+      d[s.id] = rec ? JSON.parse(JSON.stringify(rec)) : blankRec(ex);
+    });
+    S.draft = { sec: S.sec, exam: S.exam, year: S.year, recs: d };
+    S.dirty = false;
+  }
+  function rGrades() {
+    var v = $('#v-grades');
+    if (!S.years.length) { noYear(v); return; }
+    ensureDraft();
+    var ex = C.exam(S.exam), list = activeIn(S.sec);
+    var tabs = '<div class="exams" id="exams">' + C.EXAMS.map(function (e) {
+      var st = examState(S.sec, e.key);
+      return '<button type="button" data-ex="' + e.key + '" class="' + (e.key === S.exam ? 'on' : '') + '">' + e.short + '<small>' + e.parts.map(function (p) { return p.label; }).join(' · ') + (st.done ? ' · مكتمل' : '') + '</small></button>';
+    }).join('') + '</div>';
+    v.innerHTML = '<header class="top"><h1>إدخال الدرجات</h1>' + yearPill() + '</header>' + secBtns() + tabs +
+      '<div class="tools" style="margin-top:0"><div class="seg" id="gf"><button type="button" data-f="all" class="' + (S.filter === 'all' ? 'on' : '') + '">كل الطالبات</button><button type="button" data-f="p" class="' + (S.filter === 'p' ? 'on' : '') + '">المؤجلات فقط</button></div></div>' +
+      (list.length ? '<div class="cards" id="glist">' + list.map(function (s, i) { return gRow(s, i, ex); }).join('') + '</div>' +
+        '<div class="panel empty" id="gnone" hidden><h2>لا توجد مؤجلات في هذا الامتحان</h2><p>كل طالبات شعبة ' + S.sec + ' لهن درجات أو حالة غائبة.</p></div>' +
+        '<div class="savebar no-print"><div class="t" id="gsum"></div><button class="btn" id="gsave" type="button">حفظ درجات الشعبة</button></div>'
+        : '<div class="panel empty"><h2>لا توجد طالبات فعّالات في شعبة ' + S.sec + '</h2><p>أضيفي الطالبات من صفحة الطالبات.</p><button class="btn" data-go="students">الطالبات</button></div>');
+    applyFilter(); summary(); fitNames(v);
+    $('#exams').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-ex]'); if (!b || b.dataset.ex === S.exam) return;
+      if (!leaveOk()) return;
+      S.exam = b.dataset.ex; S.draft = null; rGrades();
+    });
+    $('#gf').addEventListener('click', function (e) { var b = e.target.closest('[data-f]'); if (!b) return; S.filter = b.dataset.f; $$('#gf button').forEach(function (x) { x.classList.toggle('on', x === b); }); applyFilter(); });
+    var gl = $('#glist'); if (!gl) return;
+    gl.addEventListener('change', onStatus);
+    gl.addEventListener('input', onInput);
+    gl.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || !e.target.matches('input')) return;
+      e.preventDefault();
+      var all = $$('#glist .g:not(.hide) input'), i = all.indexOf(e.target);
+      if (all[i + 1]) { all[i + 1].focus(); all[i + 1].select(); } else $('#gsave').focus();
+    });
+    $('#gsave').addEventListener('click', saveGrades);
+  }
+  function gRow(s, i, ex) {
+    var rec = S.draft.recs[s.id];
+    var t = C.examTotal(ex.key, rec);
+    var cells = ex.parts.map(function (p) {
+      var st = p.status ? rec[p.k + 's'] : 'h', v = rec[p.k], box;
+      if (st === 'a') box = '<span class="ph a">غائبة · ٠</span>';
+      else box = '<input inputmode="decimal" enterkeyhint="next" autocomplete="off" aria-label="' + esc(p.label + ' ' + s.name) + '" data-k="' + p.k + '" data-m="' + p.max + '" class="' + (st === 'p' ? 'pp' : '') + '" placeholder="' + (st === 'p' ? 'بعد التأجيل' : '') + '" value="' + (C.isNum(v) ? F(v) : '') + '">';
+      var sel = p.status ? '<select class="stsel ' + st + '" data-sk="' + p.k + '" aria-label="' + esc('حالة ' + p.label + ' ' + s.name) + '">' +
+        [['h', 'حاضرة'], ['p', 'مؤجلة'], ['a', 'غائبة']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === st ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>' : '';
+      var note = st === 'p' && C.isNum(v) ? '<span class="done">امتُحنت لاحقاً ✓</span>' : '';
+      return '<div class="f"><span class="lb">' + p.label + '</span>' + box + sel + note + '</div>';
+    }).join('');
+    return '<div class="g" data-id="' + esc(s.id) + '"><div class="who"><span class="nmpill"><span class="no">' + H(i + 1) + '</span>' + esc(s.name) + '</span>' +
+      '<div class="tot"><span>المجموع</span><b class="' + (C.isFail(t) ? 'f' : '') + '">' + (t === null ? '<span class="inc">غير مكتمل</span>' : F(t)) + '</b></div></div>' +
+      '<div class="fields c' + ex.parts.length + '">' + cells + '</div></div>';
+  }
+  function rowEl(id) { return $('#glist .g[data-id="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]'); }
+  function redrawRow(id, focusKey) {
+    var s = byId(id), list = activeIn(S.sec), el = rowEl(id);
+    var tmp = document.createElement('div'); tmp.innerHTML = gRow(s, list.indexOf(s), C.exam(S.exam));
+    var nu = tmp.firstChild; el.replaceWith(nu);
+    nu.classList.toggle('hide', el.classList.contains('hide')); /* لا تختفي البطاقة أثناء الكتابة */
+    fitNames(nu);
+    if (focusKey) { var inp = $('input[data-k="' + focusKey + '"]', nu); if (inp) { inp.focus(); var l = inp.value.length; try { inp.setSelectionRange(l, l); } catch (e) {} } }
+  }
+  function onStatus(e) {
+    var b = e.target; if (!b.matches || !b.matches('select[data-sk]')) return;
+    var id = b.closest('.g').dataset.id, k = b.dataset.sk, rec = S.draft.recs[id], st = b.value;
+    if (rec[k + 's'] === st) return;
+    var before = rec[k + 's'];
+    rec[k + 's'] = st;
+    if (st === 'a') rec[k] = 0;
+    else if (st === 'p' && before !== 'p') rec[k] = null;
+    else if (before === 'a') rec[k] = null;
+    S.dirty = true;
+    redrawRow(id, st === 'a' ? null : k);
+    summary();
+  }
+  function onInput(e) {
+    var inp = e.target; if (!inp.matches('input') || !inp.dataset.k) return;
+    var raw = inp.value, n = C.parseNum(raw), max = +inp.dataset.m;
+    var shown = H(C.toLatin(raw).replace(/\./g, '٫'));
+    if (shown !== raw) { var pos = inp.selectionStart; inp.value = shown; try { inp.setSelectionRange(pos, pos); } catch (er) {} }
+    var bad = n !== null && !C.validPart(n, max);
+    inp.classList.toggle('bad', bad);
+    var g = inp.closest('.g'), id = g.dataset.id, rec = S.draft.recs[id], k = inp.dataset.k;
+    var wasNum = C.isNum(rec[k]);
+    rec[k] = bad || n === null ? null : n;
+    rec.__bad = rec.__bad || {}; rec.__bad[k] = bad;
+    S.dirty = true;
+    if (rec[k + 's'] === 'p' && wasNum !== C.isNum(rec[k])) { redrawRow(id, k); var ni = $('input[data-k="' + k + '"]', rowEl(id)); if (ni && bad) ni.classList.add('bad'); }
+    else {
+      var t = C.examTotal(S.exam, rec), b = $('.tot b', g);
+      b.innerHTML = t === null ? '<span class="inc">غير مكتمل</span>' : F(t);
+      b.classList.toggle('f', C.isFail(t));
+    }
+    summary();
+  }
+  function badCount() {
+    var n = 0; Object.keys(S.draft.recs).forEach(function (id) { var b = S.draft.recs[id].__bad || {}; Object.keys(b).forEach(function (k) { if (b[k]) n++; }); }); return n;
+  }
+  function summary() {
+    var el = $('#gsum'); if (!el) return;
+    var recs = S.draft.recs, ids = Object.keys(recs), ex = C.exam(S.exam), comp = 0, pp = 0, ab = 0;
+    ids.forEach(function (id) {
+      if (C.examTotal(ex.key, recs[id]) !== null) comp++;
+      ex.parts.forEach(function (p) { if (p.status) { if (recs[id][p.k + 's'] === 'p' && !C.isNum(recs[id][p.k])) pp++; if (recs[id][p.k + 's'] === 'a') ab++; } });
+    });
+    var bad = badCount();
+    var vis = $$('#glist .g:not(.hide)').length;
+    el.innerHTML = bad ? '<span class="bad-msg">' + H(bad) + ' درجة غير صحيحة</span>'
+      : S.filter === 'p' ? '<b>' + H(vis) + '</b> ' + (vis === 1 ? 'طالبة مؤجلة' : 'طالبات مؤجلات') + (S.dirty ? '<br><span style="color:var(--wait)">غير محفوظة</span>' : '')
+      : '<b>' + H(comp) + ' من ' + H(ids.length) + '</b> مكتملة' + (pp ? ' · ' + H(pp) + ' مؤجل' : '') + (ab ? ' · ' + H(ab) + ' غائب' : '') + (S.dirty ? '<br><span style="color:var(--wait)">غير محفوظة</span>' : '');
+    $('#gsave').disabled = bad > 0;
+  }
+  function applyFilter() {
+    var shown = 0;
+    $$('#glist .g').forEach(function (g) {
+      var h = S.filter === 'p' && !C.waitingPostponed(S.exam, S.draft.recs[g.dataset.id]);
+      g.classList.toggle('hide', h); if (!h) shown++;
+    });
+    var none = $('#gnone'); if (none) none.hidden = !(S.filter === 'p' && shown === 0);
+    summary();
+    fitNames($('#glist'));
+  }
+  function clean(rec) { var o = {}; Object.keys(rec).forEach(function (k) { if (k !== '__bad') o[k] = rec[k]; }); return o; }
+  function same(a, b) { return JSON.stringify(clean(a || {})) === JSON.stringify(clean(b || {})); }
+  function saveGrades() {
+    if (badCount()) return;
+    var ex = C.exam(S.exam), rows = [];
+    Object.keys(S.draft.recs).forEach(function (id) {
+      var rec = clean(S.draft.recs[id]), old = (S.grades[id] || {})[S.exam];
+      if (old ? same(old, rec) : same(blankRec(ex), rec)) return;
+      rows.push(Object.assign({ id: id }, rec));
+    });
+    if (!rows.length) { S.dirty = false; summary(); toast('لا توجد تغييرات للحفظ'); return; }
+    var btn = $('#gsave');
+    askDlg('حفظ الدرجات', 'سيتم حفظ درجات <b>' + ex.name + '</b> لشعبة ' + S.sec + ' (' + H(rows.length) + ' طالبة). هل تريدين المتابعة؟', 'نعم، احفظي').then(function (yes) {
+    if (!yes) return;
+    call('saveGrades', { year: S.year, exam: S.exam, rows: rows }, btn).then(function (o) {
+      rows.forEach(function (r) { var id = r.id; var rec = clean(r); delete rec.id; if (rec.ts === 'a') rec.t = 0; if (rec.ps === 'a') rec.p = 0; S.grades[id] = S.grades[id] || {}; S.grades[id][S.exam] = rec; });
+      S.dirty = false; summary();
+      toast('حُفظت درجات ' + H(o.saved) + ' طالبة في ' + ex.name + ' لشعبة ' + S.sec);
+      $$('#exams button').forEach(function (b) { if (b.dataset.ex === S.exam && examState(S.sec, S.exam).done && b.querySelector('small').textContent.indexOf('مكتمل') < 0) b.querySelector('small').textContent += ' · مكتمل'; });
+    }).catch(fail);
+    });
+  }
+  /* نافذة تأكيد داخل الموقع */
+  function askDlg(title, html, okLabel) {
+    return new Promise(function (res) {
+      var bg = document.createElement('div');
+      bg.className = 'sheet-bg';
+      bg.innerHTML = '<div class="panel sheet ask" role="alertdialog" aria-modal="true"><h2>' + title + '</h2><p>' + html + '</p>' +
+        '<div class="acts"><button class="btn" type="button" data-ok>' + okLabel + '</button><button class="btn ghost" type="button" data-x>إلغاء</button></div></div>';
+      document.body.appendChild(bg);
+      function end(v) { bg.remove(); document.removeEventListener('keydown', onKey); res(v); }
+      function onKey(e) { if (e.key === 'Escape') end(false); }
+      document.addEventListener('keydown', onKey);
+      bg.addEventListener('click', function (e) { if (e.target.closest('[data-ok]')) end(true); else if (e.target === bg || e.target.closest('[data-x]')) end(false); });
+      $('[data-ok]', bg).focus();
+    });
+  }
+
+  /* ===== النتائج ===== */
+  function cellR(x, hasData) {
+    if (C.isNum(x)) return C.isFail(x) ? '<span class="fl">' + F(x) + '</span>' : F(x);
+    return hasData ? '<span class="wait">غير مكتمل</span>' : '<span class="muted">—</span>';
+  }
+  function rResults() {
+    var v = $('#v-results');
+    if (!S.years.length) { noYear(v); return; }
+    var c = cfg(S.sec), list = activeIn(S.sec);
+    var rows = list.map(function (s, i) {
+      var g = S.grades[s.id] || {}, r = result(s);
+      var has = function (keys) { return keys.some(function (k) { return !!g[k]; }); };
+      return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td>' +
+        '<td>' + cellR(r.f1, has(['m1', 'm2'])) + '</td><td>' + cellR(r.mid, has(['mid'])) + '</td><td>' + cellR(r.f2, has(['m3', 'm4'])) + '</td>' +
+        '<td>' + cellR(r.sai, has(['m1', 'm2', 'mid', 'm3', 'm4'])) + '</td><td>' + cellR(r.fin, has(['fin'])) + '</td>' +
+        '<td>' + (r.curved ? '<span class="up">' + cellR(r.finCurved, true) + '</span>' : '<span class="muted">—</span>') + '</td>' +
+        '<td>' + cellR(r.final, has(['fin'])) + '</td><td>' + (C.isNum(r.finalRounded) ? cellR(r.finalRounded, true) : '<span class="muted">—</span>') + '</td></tr>';
+    }).join('');
+    v.innerHTML = '<header class="top"><h1>النتائج النهائية</h1>' + yearPill() + '</header>' + secBtns() +
+      '<div class="panel" style="margin-top:16px">' +
+      (c.curve ? '<div class="rnd"><div class="t">الكيرف مطبَّق: ' + F(c.curve) + ' درجات على ' + (c.curveWho === 'all' ? 'جميع الطالبات' : 'الراسبات') + ' في الامتحان النهائي</div><button class="btn ghost" data-go="curve" type="button">صفحة الكيرف</button></div>' : '') +
+      '<div class="rnd"><div class="t">تقريب الدرجة النهائية لشعبة ' + S.sec + '<div class="muted" style="font-size:13.5px">الدرجة الأصلية تبقى محفوظة</div></div>' +
+      '<div class="seg" id="rseg">' + [['none', 'بدون'], ['ceil', 'للأعلى'], ['floor', 'للأدنى']].map(function (x) { return '<button type="button" data-r="' + x[0] + '" class="' + (c.round === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
+      (list.length ? '<div class="scroll"><table><thead><tr><th>ت</th><th class="nm">اسم الطالبة</th><th>الفصل الأول</th><th>نصف السنة</th><th>الفصل الثاني</th><th>السعي</th><th>النهائي</th><th>النهائي بعد الكيرف</th><th>الدرجة النهائية</th><th>بعد التقريب</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="empty"><p>لا توجد طالبات فعّالات في هذه الشعبة.</p></div>') + '</div>';
+    $('#rseg').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-r]'); if (!b || b.dataset.r === c.round) return;
+      saveSec({ curve: c.curve, curveWho: c.curveWho, round: b.dataset.r }, null, b.dataset.r === 'none' ? 'أُلغي التقريب' : 'قُرّبت الدرجة النهائية ' + b.textContent, rResults);
+    });
+  }
+  function saveSec(nc, btn, msg, then) {
+    call('saveSection', Object.assign({ year: S.year, section: S.sec }, nc), btn).then(function (o) { S.sections = o.sections; toast(msg); then(); }).catch(fail);
+  }
+
+  /* ===== الكيرف (نهاية السنة) ===== */
+  function rCurve() {
+    var v = $('#v-curve');
+    if (!S.years.length) { noYear(v); return; }
+    var c = cfg(S.sec), list = activeIn(S.sec);
+    var withFin = list.filter(function (s) { return C.isNum(result(s).fin); }).length;
+    var head = '<header class="top"><h1>الكيرف</h1>' + yearPill() + '</header>' + secBtns();
+    if (!list.length || !withFin) {
+      v.innerHTML = head + '<div class="panel empty" style="margin-top:16px"><h2>الكيرف يُفتح بعد إدخال درجات الامتحان النهائي</h2><p>أدخلي درجات النهائي لشعبة ' + S.sec + '، فتُحسب الدرجة النهائية من السعي والنهائي، ثم قرّري هنا إن كان هناك كيرف.</p>' +
+        (list.length ? '<button class="btn" type="button" id="toFin">إدخال درجات النهائي</button>' : '') + '</div>';
+      var tf = $('#toFin'); if (tf) tf.addEventListener('click', function () { S.exam = 'fin'; S.draft = null; go('grades'); });
+      return;
+    }
+    var who = c.curveWho || 'fail', pts = c.curve || 0;
+    v.innerHTML = head +
+      '<div class="panel" style="margin-top:16px">' +
+      '<div class="rnd"><div class="t">درجات الكيرف تُضاف إلى درجة <b>الامتحان النهائي</b> فقط، ولا تتجاوز ١٠٠، ثم تُحسب الدرجة النهائية = (السعي + النهائي بعد الكيرف) ÷ ٢. الدرجات الأصلية تبقى محفوظة.' +
+      (c.curve ? '<div style="color:var(--ok);margin-top:4px">المطبَّق الآن: ' + F(c.curve) + ' درجات على ' + (c.curveWho === 'all' ? 'جميع الطالبات' : 'الراسبات في النهائي') + '</div>' : '') + '</div></div>' +
+      '<div class="rnd"><label class="f" style="flex-direction:row;align-items:center;gap:8px">عدد الدرجات<input id="cv" inputmode="decimal" placeholder="٠" value="' + (c.curve ? F(c.curve) : '') + '" style="width:76px;height:44px"></label>' +
+      '<div class="seg" id="cwho"><button type="button" data-w="fail" class="' + (who !== 'all' ? 'on' : '') + '">الراسبات فقط</button><button type="button" data-w="all" class="' + (who === 'all' ? 'on' : '') + '">جميع الطالبات</button></div>' +
+      '<button class="btn" id="capply" type="button">تطبيق الكيرف</button><button class="btn ghost" id="cclear" type="button"' + (c.curve ? '' : ' disabled') + '>إلغاء الكيرف</button></div>' +
+      '<div class="cstats" id="cstats"></div>' +
+      '<div class="scroll"><table><thead><tr><th>ت</th><th class="nm">اسم الطالبة</th><th>السعي</th><th>النهائي</th><th>النهائي بعد الكيرف</th><th>الدرجة النهائية</th></tr></thead><tbody id="cbody"></tbody></table></div></div>';
+    function draw() {
+      var cc = { curve: pts, curveWho: who, round: 'none' }, before = 0, after = 0, preview = pts !== (c.curve || 0) || who !== (c.curveWho || 'fail');
+      $('#cbody').innerHTML = list.map(function (s, i) {
+        var g = S.grades[s.id] || {}, r0 = C.studentResult(g, { curve: 0, curveWho: 'fail', round: 'none' }), r = C.studentResult(g, cc);
+        if (C.isNum(r0.final) && r0.final < 50) before++;
+        if (C.isNum(r.final) && r.final < 50) after++;
+        return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td><td>' + cellR(r.sai, true) + '</td><td>' + cellR(r.fin, !!g.fin) + '</td>' +
+          '<td>' + (r.curved ? '<span class="up">' + cellR(r.finCurved, true) + '</span>' : '<span class="muted">—</span>') + '</td><td>' + cellR(r.final, !!g.fin) + '</td></tr>';
+      }).join('');
+      $('#cstats').innerHTML = '<span>الراسبات بالدرجة النهائية بدون كيرف: <b>' + H(before) + '</b></span>' + (pts ? '<span>بعد الكيرف: <b>' + H(after) + '</b></span>' : '') + (preview ? '<span class="wait">معاينة، اضغطي «تطبيق الكيرف» للحفظ</span>' : '');
+    }
+    draw();
+    $('#cwho').addEventListener('click', function (e) { var b = e.target.closest('[data-w]'); if (!b) return; who = b.dataset.w; $$('#cwho button').forEach(function (x) { x.classList.toggle('on', x === b); }); draw(); });
+    $('#cv').addEventListener('input', function (e) {
+      var i = e.target, raw = i.value, sh = H(C.toLatin(raw).replace(/\./g, '٫')); if (sh !== raw) i.value = sh;
+      var n = C.parseNum(i.value); pts = C.isNum(n) && n > 0 && n <= 100 ? n : 0; draw();
+    });
+    $('#capply').addEventListener('click', function (e) {
+      var n = C.parseNum($('#cv').value);
+      if (!C.isNum(n) || n <= 0 || n > 100) { toast('اكتبي عدد درجات الكيرف (من ١ إلى ١٠٠)', true); return; }
+      saveSec({ curve: n, curveWho: who, round: c.round }, e.currentTarget, 'طُبِّق الكيرف ' + H(n) + ' درجات على ' + (who === 'all' ? 'جميع الطالبات' : 'الراسبات') + ' في شعبة ' + S.sec, rCurve);
+    });
+    $('#cclear').addEventListener('click', function (e) { saveSec({ curve: 0, curveWho: who, round: c.round }, e.currentTarget, 'أُلغي الكيرف', rCurve); });
+  }
+
+  /* ===== التقارير ===== */
+  function rReports() {
+    var v = $('#v-reports');
+    if (!S.years.length) { noYear(v); return; }
+    var tabs = C.EXAMS.map(function (e) { return [e.key, e.short]; }).concat([['final', 'النتائج النهائية']]);
+    v.innerHTML = '<header class="top"><h1>التقارير</h1>' + yearPill() + '<div class="hbtns"><button class="btn" id="printBtn" type="button">' + icon('print') + ' طباعة / حفظ PDF</button><button class="btn ghost" id="xlsBtn" type="button">' + icon('xls') + ' تصدير Excel</button></div></header>' +
+      secBtns() + '<div class="exams" id="rexams" style="margin-top:12px">' + tabs.map(function (t) { return '<button type="button" data-rx="' + t[0] + '" class="' + (t[0] === S.rexam ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="paper" id="paper">' + paper() + '</div>';
+    $('#rexams').addEventListener('click', function (e) { var b = e.target.closest('[data-rx]'); if (!b) return; S.rexam = b.dataset.rx; rReports(); });
+    $('#printBtn').addEventListener('click', function () { window.print(); });
+    $('#xlsBtn').addEventListener('click', exportXlsx);
+  }
+
+  /* تصدير التقرير المعروض كملف Excel (الأرقام تُخزَّن أرقاماً عادية) */
+  function exportXlsx() {
+    if (!window.XLSX) { toast('تعذّر تحميل أداة Excel، تأكدي من الاتصال بالإنترنت', true); return; }
+    var R = S.xrep;
+    if (!R || !R.rows.length) { toast('لا توجد طالبات فعّالات في هذه الشعبة', true); return; }
+    var st = S.settings, w = R.head.length;
+    function line(t) { var a = [t]; while (a.length < w) a.push(''); return a; }
+    var aoa = [line(st.school), line('مادة ' + st.subject + ' · الصف ' + st.grade + ' · شعبة ' + S.sec), line(R.title + ' · ' + H(S.year)), line(''), R.head]
+      .concat(R.rows).concat([line('')]).concat(R.sums.map(function (x) { var a = [x[0], x[1]]; while (a.length < w) a.push(''); return a; }))
+      .concat([line(''), (function () { var a = line(st.teacher); a[w - 1] = 'التوقيع:'; return a; })()]);
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = [0, 1, 2].map(function (r) { return { s: { r: r, c: 0 }, e: { r: r, c: w - 1 } }; });
+    ws['!cols'] = R.head.map(function (h, i) { return { wch: i === 0 ? 5 : i === 1 ? 34 : Math.max(10, String(h).length + 3) }; });
+    ws['!views'] = [{ RTL: true }];
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'شعبة ' + S.sec);
+    wb.Workbook = { Views: [{ RTL: true }] };
+    var ex = S.rexam === 'final' ? 'النتائج_النهائية' : C.toLatin(C.exam(S.rexam).short).replace(/ (\d)/g, '$1').replace(/\s+/g, '_');
+    var name = 'درجات_شعبة_' + S.sec + '_' + ex + '_' + C.toLatin(S.year) + '.xlsx';
+    try { XLSX.writeFile(wb, name); toast('صُدِّر الملف ' + name); }
+    catch (er) { toast('تعذّر تنزيل الملف في هذا المتصفح', true); }
+  }
+  function pfl(x) { return C.isFail(x) ? '<span class="fl">' + F(x) + '</span>' : F(x); }
+  function paper() {
+    var list = activeIn(S.sec), st = S.settings;
+    var isFinal = S.rexam === 'final';
+    var title = isFinal ? 'النتائج النهائية' : C.exam(S.rexam).name;
+    var head = '<h2>' + esc(st.school) + '</h2><div class="meta">مادة ' + esc(st.subject) + ' · الصف ' + esc(st.grade) + ' · <b>شعبة ' + S.sec + '</b><br>' + title + ' · ' + E(S.year) + '</div>';
+    var sign = '<div class="sign"><span>' + esc(st.teacher) + '</span><span>التوقيع: ..............</span></div>';
+    if (!list.length) return head + '<p class="empty-p">لا توجد طالبات فعّالات في هذه الشعبة.</p>' + sign;
+    var body, sum, X = { title: title, head: [], rows: [], sums: [] };
+    S.xrep = X;
+    function num(x) { return C.isNum(x) ? Math.round(x * 100) / 100 : ''; }
+    if (!isFinal) {
+      var ex = C.exam(S.rexam), pass = 0, failN = 0, pp = 0, ab = 0, inc = 0;
+      body = '<table><thead><tr><th>ت</th><th class="nm">اسم الطالبة</th>' + ex.parts.map(function (p) { return '<th>' + p.label + '</th>'; }).join('') + '<th>المجموع</th></tr></thead><tbody>' +
+        list.map(function (s, i) {
+          var rec = (S.grades[s.id] || {})[ex.key], t = C.examTotal(ex.key, rec);
+          if (t === null) inc++; else if (t < 50) failN++; else pass++;
+          if (C.waitingPostponed(ex.key, rec)) pp++;
+          if (rec && ex.parts.some(function (p) { return p.status && rec[p.k + 's'] === 'a'; })) ab++;
+          X.rows.push([i + 1, s.name].concat(ex.parts.map(function (p) {
+            if (!rec) return '';
+            var stt = p.status ? rec[p.k + 's'] : 'h', val = rec[p.k];
+            if (stt === 'a') return 'غائبة';
+            if (stt === 'p' && !C.isNum(val)) return 'مؤجلة';
+            return num(val);
+          })).concat([t === null ? (rec ? 'غير مكتمل' : '') : num(t)]));
+          var cells = ex.parts.map(function (p) {
+            if (!rec) return '<td>—</td>';
+            var stt = p.status ? rec[p.k + 's'] : 'h', val = rec[p.k];
+            if (stt === 'a') return '<td><span class="pa">غائبة</span></td>';
+            if (stt === 'p' && !C.isNum(val)) return '<td><span class="pw">مؤجلة</span></td>';
+            return '<td>' + (C.isNum(val) ? F(val) : '—') + (stt === 'p' ? '<span class="later">بعد التأجيل</span>' : '') + '</td>';
+          }).join('');
+          return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td>' + cells + '<td>' + (t === null ? (rec ? '<span class="pw">غير مكتمل</span>' : '—') : pfl(t)) + '</td></tr>';
+        }).join('') + '</tbody></table>';
+      X.head = ['ت', 'اسم الطالبة'].concat(ex.parts.map(function (p) { return p.label; })).concat(['المجموع']);
+      X.sums = [['عدد الطالبات', list.length], ['الناجحات', pass], ['الراسبات', failN], ['المؤجلات', pp], ['الغائبات', ab]].concat(inc - pp > 0 ? [['غير مكتملة', inc]] : []);
+      sum = '<span>عدد الطالبات: ' + H(list.length) + '</span><span>الناجحات: ' + H(pass) + '</span><span>الراسبات: ' + H(failN) + '</span><span>المؤجلات: ' + H(pp) + '</span><span>الغائبات: ' + H(ab) + '</span>' + (inc - pp > 0 ? '<span>غير مكتملة: ' + H(inc) + '</span>' : '');
+    } else {
+      var c = cfg(S.sec), showCurve = c.curve > 0, showRound = c.round !== 'none', ps = 0, fs = 0, ic = 0;
+      body = '<table><thead><tr><th>ت</th><th class="nm">اسم الطالبة</th><th>الفصل الأول</th><th>نصف السنة</th><th>الفصل الثاني</th><th>السعي</th><th>النهائي</th>' + (showCurve ? '<th>بعد الكيرف</th>' : '') + '<th>الدرجة النهائية</th>' + (showRound ? '<th>بعد التقريب</th>' : '') + '</tr></thead><tbody>' +
+        list.map(function (s, i) {
+          var r = result(s), fin = showRound ? r.finalRounded : r.final;
+          if (!C.isNum(fin)) ic++; else if (fin < 50) fs++; else ps++;
+          var d = function (x) { return C.isNum(x) ? pfl(x) : '—'; };
+          X.rows.push([i + 1, s.name, num(r.f1), num(r.mid), num(r.f2), num(r.sai), num(r.fin)].concat(showCurve ? [r.curved ? num(r.finCurved) : ''] : []).concat([num(r.final)]).concat(showRound ? [num(r.finalRounded)] : []));
+          return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td><td>' + d(r.f1) + '</td><td>' + d(r.mid) + '</td><td>' + d(r.f2) + '</td><td>' + d(r.sai) + '</td><td>' + d(r.fin) + '</td>' +
+            (showCurve ? '<td>' + (r.curved ? d(r.finCurved) : '—') + '</td>' : '') + '<td>' + d(r.final) + '</td>' + (showRound ? '<td>' + d(r.finalRounded) + '</td>' : '') + '</tr>';
+        }).join('') + '</tbody></table>';
+      X.head = ['ت', 'اسم الطالبة', 'الفصل الأول', 'نصف السنة', 'الفصل الثاني', 'السعي', 'النهائي'].concat(showCurve ? ['بعد الكيرف'] : []).concat(['الدرجة النهائية']).concat(showRound ? ['بعد التقريب'] : []);
+      X.sums = [['عدد الطالبات', list.length], ['الناجحات', ps], ['الراسبات', fs]].concat(ic ? [['غير مكتملة', ic]] : []).concat(showCurve ? [['الكيرف', c.curve + ' على ' + (c.curveWho === 'all' ? 'الجميع' : 'الراسبات')]] : []);
+      sum = '<span>عدد الطالبات: ' + H(list.length) + '</span><span>الناجحات: ' + H(ps) + '</span><span>الراسبات: ' + H(fs) + '</span>' + (ic ? '<span>غير مكتملة: ' + H(ic) + '</span>' : '') +
+        (showCurve ? '<span>كيرف ' + F(c.curve) + ' على ' + (c.curveWho === 'all' ? 'الجميع' : 'الراسبات') + '</span>' : '');
+    }
+    return head + body + '<div class="sum">' + sum + '</div>' + sign;
+  }
+
+  /* ===== الإعدادات ===== */
+  function rSettings() {
+    var v = $('#v-settings'), st = S.settings;
+    v.style.setProperty('--accent', 'var(--A)');
+    v.style.setProperty('--tint', 'color-mix(in srgb, var(--A) 14%, var(--card))');
+    function head(ic, t, hint, msg) {
+      return '<div class="sc-h"><span class="sc-ic">' + icon(ic) + '</span><div><h2>' + t + '</h2><p>' + hint + '</p></div></div>' + (msg ? '<div class="settings-msg" id="' + msg + '"></div>' : '');
+    }
+    v.innerHTML = '<header class="top"><h1>الإعدادات</h1></header><div class="setg">' +
+      '<form class="sc" id="pinForm" autocomplete="off">' + head('lock', 'تغيير الرمز', 'رمز من ٤ أرقام يُطلب عند كل دخول', 'pinMsg') +
+      ['الرمز الحالي', 'الرمز الجديد', 'تأكيد الرمز الجديد'].map(function (l, i) { return '<label class="sf">' + l + '<input name="p' + i + '" inputmode="numeric" maxlength="4" type="password" autocomplete="off" placeholder="••••"></label>'; }).join('') +
+      '<button class="btn wide" type="submit">حفظ الرمز</button></form>' +
+      '<form class="sc" id="infoForm">' + head('reports', 'بيانات التقارير', 'تظهر في رأس التقرير وأسفله', 'infoMsg') +
+      '<label class="sf">اسم المدرسة<input name="school" value="' + esc(st.school) + '"></label>' +
+      '<label class="sf">اسم المدرّسة<input name="teacher" value="' + esc(st.teacher) + '"></label>' +
+      '<button class="btn wide" type="submit">حفظ البيانات</button></form>' +
+      '<div class="sc">' + head('digits', 'الأرقام', 'طريقة كتابة الأرقام في كل الصفحات والتقارير', 'digMsg') +
+      '<div class="seg big nodig" id="digSeg"><button type="button" data-d="hindi" class="' + (C.getDigits() === 'hindi' ? 'on' : '') + '">هندية ٠١٢٣</button><button type="button" data-d="latin" class="' + (C.getDigits() === 'latin' ? 'on' : '') + '">عربية 0123</button></div></div>' +
+      '<div class="sc">' + head('logout', 'تسجيل الخروج', 'يُطلب الرمز مرة أخرى عند الدخول') +
+      '<button class="btn ghost wide" id="logoutBtn" type="button">خروج</button></div>' +
+      '</div>';
+    var pf = $('#pinForm');
+    $$('input', pf).forEach(function (i) { i.addEventListener('input', function () { i.value = H(C.toLatin(i.value).replace(/\D/g, '')); }); });
+    pf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var a = C.toLatin($('[name=p0]', pf).value), b = C.toLatin($('[name=p1]', pf).value), c = C.toLatin($('[name=p2]', pf).value), m = $('#pinMsg');
+      function say(t, ok) { m.textContent = t; m.className = 'settings-msg ' + (ok ? 'ok' : 'no'); }
+      if (a !== S.pin) return say('الرمز الحالي غير صحيح');
+      if (!/^\d{4}$/.test(b)) return say('الرمز الجديد ٤ أرقام');
+      if (b !== c) return say('الرمز الجديد وتأكيده غير متطابقين');
+      call('changePin', { newPin: b }, $('button', pf)).then(function () {
+        S.pin = b; API.setPin(b); try { sessionStorage.setItem('tadmur-pin', b); } catch (er) {}
+        pf.reset(); say('تغيّر الرمز. استعمليه في الدخول القادم.', true);
+      }).catch(function (er) { say(er.message); });
+    });
+    var inf = $('#infoForm');
+    inf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var m = $('#infoMsg');
+      call('saveSettings', { school: $('[name=school]', inf).value, teacher: $('[name=teacher]', inf).value }, $('button', inf)).then(function () {
+        S.settings.school = C.normName($('[name=school]', inf).value); S.settings.teacher = C.normName($('[name=teacher]', inf).value);
+        $('#brandSchool').textContent = S.settings.school;
+        m.textContent = 'حُفظت البيانات'; m.className = 'settings-msg ok';
+      }).catch(function (er) { m.textContent = er.message; m.className = 'settings-msg no'; });
+    });
+    $('#digSeg').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-d]'); if (!b || b.classList.contains('on')) return;
+      var d = b.dataset.d, m = $('#digMsg');
+      call('saveDigits', { digits: d }, b).then(function () {
+        S.settings.digits = d === 'latin' ? 'عربية' : 'هندية';
+        applyDigits(d, true);
+        render();
+        $('#digMsg').textContent = 'حُفظ نوع الأرقام'; $('#digMsg').className = 'settings-msg ok';
+      }).catch(function (er) { m.textContent = er.message; m.className = 'settings-msg no'; });
+    });
+    $('#logoutBtn').addEventListener('click', function () { if (leaveOk()) logout(); });
+  }
+
+  /* ===== نوع الأرقام: هندية أو عربية =====
+     الدوال H و F تكتب الأرقام حسب الاختيار، وهذا المراقب يحوّل الأرقام الثابتة في النصوص */
+  var digObs = null;
+  function convNode(root, fn) {
+    if (root.nodeType === 3) {
+      var p = root.parentNode;
+      if (p && !(p.closest && p.closest('.nodig, script, style'))) { var t = fn(root.nodeValue); if (t !== root.nodeValue) root.nodeValue = t; }
+      return;
+    }
+    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
+    if (root.nodeType === 1 && root.closest('.nodig, script, style')) return;
+    var w = document.createTreeWalker(root, 4, null), n, list = [];
+    while ((n = w.nextNode())) list.push(n);
+    list.forEach(function (x) { convNode(x, fn); });
+    var els = root.nodeType === 1 ? [root].concat([].slice.call(root.querySelectorAll('input, textarea'))) : [].slice.call(root.querySelectorAll('input, textarea'));
+    els.forEach(function (el) {
+      if (!el.matches || !el.matches('input, textarea') || el.type === 'password' || el.type === 'file') return;
+      if (el.placeholder) { var ph = fn(el.placeholder); if (ph !== el.placeholder) el.placeholder = ph; }
+      if (el.value) { var v = fn(el.value); if (v !== el.value) el.value = v; }
+    });
+  }
+  function toHindiText(s) { return String(s).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.charAt(+d); }); }
+  function applyDigits(d, full) {
+    var was = C.getDigits();
+    d = C.setDigits(d);
+    try { localStorage.setItem('tadmur-digits', d); } catch (e) {}
+    document.documentElement.classList.toggle('dig-latin', d === 'latin');
+    if (d === 'latin') {
+      convNode(document.body, C.toWestern);
+      if (!digObs && window.MutationObserver) {
+        digObs = new MutationObserver(function (ms) {
+          if (C.getDigits() !== 'latin') return;
+          ms.forEach(function (m) {
+            if (m.type === 'characterData') convNode(m.target, C.toWestern);
+            else [].forEach.call(m.addedNodes, function (n) { convNode(n, C.toWestern); });
+          });
+        });
+        digObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      }
+    } else if (was === 'latin' || full) {
+      convNode(document.body, toHindiText);
+    }
+  }
+  try { if (localStorage.getItem('tadmur-digits') === 'latin') applyDigits('latin'); } catch (e) {}
+
+  /* ===== البدء ===== */
+  initLogin();
+  initNav();
+  var saved = '';
+  try { saved = sessionStorage.getItem('tadmur-pin') || ''; } catch (e) {}
+  if (saved) {
+    API.setPin(saved);
+    call('login').then(function () { S.pin = saved; return enterApp(); }).catch(function () { try { sessionStorage.removeItem('tadmur-pin'); } catch (e) {} });
+  }
+  window.__app = { S: S, go: go };
+})();
