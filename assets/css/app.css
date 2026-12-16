@@ -310,3 +310,15 @@ td .abs{color:var(--fail);font-size:13px}
 .sc .settings-msg:empty{display:none}
 .seg.big{display:flex;width:100%;padding:4px}
 .seg.big button{flex:1;padding:11px 8px;font-size:16px}
+
+/* ===== تعديلات ١٦ كانون الأول ===== */
+/* شريط الحفظ في آخر القائمة وليس طافياً */
+.savebar{position:static;box-shadow:none;margin-top:20px}
+/* التقرير على الهاتف: الجدول داخل الورقة البيضاء */
+.paper{overflow-x:auto}
+@media (max-width:820px){
+  .paper{padding:20px 10px}
+  .paper th,.paper td{padding:6px 4px}
+  .paper td.nm,.paper th.nm{white-space:normal;min-width:110px}
+}
+@media print{.paper{overflow:visible}}
