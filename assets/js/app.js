@@ -116,9 +116,17 @@
       if (/^\d$/.test(k)) key(k); else if (e.key === 'Backspace') key('⌫');
     });
     if (API.demo) $('#lgDemo').hidden = false;
+    API.warm();
+  }
+  var logging = false;
+  function lgWait(on) {
+    logging = on;
+    $('#lgWait').hidden = !on;
+    $('#pad').classList.toggle('locked', on);
   }
   function paintDots() { $$('#dots i').forEach(function (d, i) { d.classList.toggle('f', i < entered.length); }); }
   function key(k) {
+    if (logging) return;
     if (k === '⌫') entered = entered.slice(0, -1);
     else if (entered.length < 4) entered += k;
     paintDots(); $('#lgErr').textContent = '';
@@ -126,11 +134,13 @@
   }
   function tryLogin(pin) {
     API.setPin(pin);
+    lgWait(true);
     call('login').then(function (o) {
       S.pin = pin;
       try { sessionStorage.setItem('tadmur-pin', pin); } catch (e) {}
       return enterApp(o);
-    }).catch(function (e) {
+    }).then(function () { lgWait(false); }).catch(function (e) {
+      lgWait(false);
       entered = ''; paintDots();
       $('#lgErr').textContent = H(e.message);
       var lg = $('#lg'); lg.classList.remove('shake'); void lg.offsetWidth; lg.classList.add('shake');
@@ -882,7 +892,8 @@
   try { saved = sessionStorage.getItem('tadmur-pin') || ''; } catch (e) {}
   if (saved) {
     API.setPin(saved);
-    call('login').then(function (o) { S.pin = saved; return enterApp(o); }).catch(function () { try { sessionStorage.removeItem('tadmur-pin'); } catch (e) {} });
+    lgWait(true);
+    call('login').then(function (o) { S.pin = saved; return enterApp(o); }).then(function () { lgWait(false); }).catch(function () { lgWait(false); try { sessionStorage.removeItem('tadmur-pin'); } catch (e) {} });
   }
   window.__app = { S: S, go: go };
 })();
