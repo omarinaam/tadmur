@@ -37,5 +37,11 @@ var API = (function () {
     });
   }
 
-  return { call: call, setPin: setPin, demo: demo };
+  /* إيقاظ السكربت مبكراً أثناء كتابة الرمز حتى يكون جاهزاً عند الدخول */
+  function warm() {
+    if (demo) return;
+    try { fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(function () {}); } catch (e) {}
+  }
+
+  return { call: call, setPin: setPin, demo: demo, warm: warm };
 })();

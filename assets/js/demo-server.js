@@ -100,7 +100,9 @@ var DemoServer = (function () {
   
   function handle_(req) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ensureSheets_(ss);
+    /* فحص الأوراق مرة كل ٦ ساعات فقط بدل كل طلب (للسرعة) */
+    var cache = CacheService.getScriptCache();
+    if (!cache.get('sheetsOk')) { ensureSheets_(ss); cache.put('sheetsOk', '1', 21600); }
     checkPin_(ss, req.pin);
     var a = req.action;
     var readOnly = { login: 1, load: 1 };
@@ -257,10 +259,10 @@ var DemoServer = (function () {
   
   /* ===== العمليات ===== */
   var ACTIONS = {
-    login: function (ss) {
+    /* الدخول يعيد البيانات مباشرة بطلب واحد بدل طلبين */
+    login: function (ss, req) {
       CacheService.getScriptCache().remove('pinFails');
-      var s = getSettings_(ss); delete s.pin;
-      return { ok: true, settings: s, years: years_(ss) };
+      return ACTIONS.load(ss, req);
     },
   
     load: function (ss, req) {
