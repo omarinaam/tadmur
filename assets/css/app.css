@@ -322,7 +322,13 @@ td .abs{color:var(--fail);font-size:13px}
   .paper th,.paper td{padding:6px 4px}
   .paper td.nm,.paper th.nm{white-space:normal;min-width:110px}
 }
-@media print{.paper{overflow:visible}}
+@media print{
+  .paper{overflow:visible}
+  /* عناوين الأعمدة تنزل إلى سطرين عند الحاجة حتى لا يُقص آخر عمود من الورقة */
+  .paper th,.paper td.nm{white-space:normal}
+  .paper table th{font-size:12px;padding:5px 4px}
+  .paper td{padding:5px 4px}
+}
 /* انتظار الدخول */
 .lgwait{display:flex;flex-direction:column;align-items:center;gap:8px;margin:-8px 0 18px;color:var(--accent);font-size:15px}
 .lgwait[hidden]{display:none}
