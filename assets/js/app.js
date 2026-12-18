@@ -7,6 +7,8 @@
   var coll = new Intl.Collator('ar');
 
   var SEC_COLOR = { 'أ': 'var(--A)', 'ب': 'var(--B)', 'ج': 'var(--C)' };
+  /* ألوان التظليل محسوبة مسبقاً (فاتح، داكن) حتى تظهر في كل متصفحات الهاتف، دون خلط ألوان وقت العرض */
+  var SEC_TINT = { 'أ': 'light-dark(#e4edec,#222d31)', 'ب': 'light-dark(#e6ecf0,#242c35)', 'ج': 'light-dark(#eaeaf0,#282a36)', all: 'light-dark(#e3e6ed,#2f3543)' };
   var SEC_KEY = { 'أ': 'A', 'ب': 'B', 'ج': 'C' };
 
   var S = {
@@ -64,7 +66,7 @@
   function setAccent(sec) {
     var c = SEC_COLOR[sec] || 'var(--A)';
     document.documentElement.style.setProperty('--accent', c);
-    document.documentElement.style.setProperty('--tint', 'color-mix(in srgb, ' + c + ' 14%, var(--card))');
+    document.documentElement.style.setProperty('--tint', SEC_TINT[sec] || SEC_TINT['أ']);
   }
 
   /* ===== البيانات ===== */
@@ -191,7 +193,8 @@
     if (!force && view !== S.view && !leaveOk()) return;
     if (view !== 'grades') S.draft = null;
     S.view = view;
-    $$('.view').forEach(function (v) { v.classList.toggle('on', v.id === 'v-' + view); });
+    /* نفرّغ الصفحات المخفية حتى لا يتكرر معرّف زر (مثل «الكل») في صفحتين فيُربط الضغط بالصفحة الخطأ */
+    $$('.view').forEach(function (v) { var on = v.id === 'v-' + view; v.classList.toggle('on', on); if (!on) v.innerHTML = ''; });
     $$('#nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.go === view || (view === 'year' && b.dataset.go === 'home')); });
     render();
     window.scrollTo(0, 0);
@@ -389,7 +392,7 @@
       }).join('') + '</ul><div class="panel empty" id="snone" hidden><p>لا توجد طالبة بهذا الاسم في أي شعبة.</p></div>'
         : '<div class="panel empty"><h2>لا توجد طالبات في هذه السنة</h2><p>ارفعي ملف Excel أو أضيفي طالبة.</p></div>');
     filterList();
-    $('#sall').addEventListener('click', function () { S.stuAll = true; rStudents(); });
+    $('#sall', $('#v-students')).addEventListener('click', function () { S.stuAll = true; rStudents(); });
     $('#ssearch').addEventListener('input', function (e) { S.search = e.target.value; filterList(); });
     $('#supload').addEventListener('click', function () { S.newYear = S.year; S.parsed = null; go('year'); });
     $('#sadd').addEventListener('click', function () { editSheet(null); });
@@ -841,7 +844,7 @@
     function vals(list, k) { var o = []; list.forEach(function (s) { var x = stScore(s, R[s.id], k); if (x !== null) o.push(x); }); return o; }
     if (!S.stEx) { S.stEx = 'm1'; ST_KEYS.forEach(function (x) { if (vals(act, x[0]).length) S.stEx = x[0]; }); }
     var k = S.stEx, sv = vals(scope, k), sm = stSummary(sv), who = all ? 'الصف كله' : 'شعبة ' + S.sec;
-    if (all) { v.style.setProperty('--accent', 'var(--deep)'); v.style.setProperty('--tint', 'color-mix(in srgb, var(--deep) 12%, var(--card))'); }
+    if (all) { v.style.setProperty('--accent', 'var(--deep)'); v.style.setProperty('--tint', SEC_TINT.all); }
     else { v.style.removeProperty('--accent'); v.style.removeProperty('--tint'); }
 
     var head = '<header class="top"><h1>الإحصائيات</h1>' + yearPill() +
@@ -920,7 +923,7 @@
   }
   function bindStats() {
     var sel = $('#stsel'); if (sel) sel.addEventListener('change', function (e) { S.stEx = e.target.value; rStats(); });
-    var sa = $('#sall'); if (sa) sa.addEventListener('click', function () { S.stuAll = true; rStats(); });
+    var sa = $('#sall', $('#v-stats')); if (sa) sa.addEventListener('click', function () { S.stuAll = true; rStats(); });
     var sp = $('#stPrint'); if (sp) sp.addEventListener('click', stPrint);
     var sx = $('#stXls'); if (sx) sx.addEventListener('click', stExcel);
     var ra = $('#riskAll'); if (ra) ra.addEventListener('click', function () { S.stRiskAll = true; $$('.risk li[hidden]').forEach(function (li) { li.hidden = false; }); ra.remove(); });
@@ -1169,7 +1172,7 @@
   function rSettings() {
     var v = $('#v-settings'), st = S.settings;
     v.style.setProperty('--accent', 'var(--A)');
-    v.style.setProperty('--tint', 'color-mix(in srgb, var(--A) 14%, var(--card))');
+    v.style.setProperty('--tint', SEC_TINT['أ']);
     function head(ic, t, hint, msg) {
       return '<div class="sc-h"><span class="sc-ic">' + icon(ic) + '</span><div><h2>' + t + '</h2><p>' + hint + '</p></div></div>' + (msg ? '<div class="settings-msg" id="' + msg + '"></div>' : '');
     }

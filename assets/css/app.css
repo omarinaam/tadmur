@@ -285,7 +285,7 @@ td .abs{color:var(--fail);font-size:13px}
 /* زر الكل بلون مختلف وفي سطر الشعب نفسه */
 .sec{flex-wrap:nowrap}
 .sec button{flex:0 1 auto;white-space:nowrap}
-.sec button.all{border-color:color-mix(in srgb,var(--deep) 45%,var(--line));color:var(--deep);background:color-mix(in srgb,var(--deep) 8%,var(--card))}
+.sec button.all{border-color:light-dark(#8691a6,#5f6d8c);color:var(--deep);background:light-dark(#eceef3,#272c36)}
 .sec button.all.on{background:var(--deep);border-color:var(--deep);color:light-dark(#fff,#14161a)}
 @media (max-width:600px){.sec{gap:5px}.sec button{padding:8px 12px;font-size:14.5px}}
 /* المجموع الراسب في بطاقة الإدخال: نفس الشكل باللون الأحمر بلا خط */
@@ -367,7 +367,7 @@ td .abs{color:var(--fail);font-size:13px}
 .stnone{text-align:center;padding:26px 0;margin:0}
 .pbars{display:flex;flex-direction:column;gap:12px}
 .pbr{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3em;align-items:center;gap:10px;border-radius:10px;padding:4px 6px;outline-offset:1px}
-.pbr.on{background:var(--tint)}
+.pbr.on{background:var(--tint);box-shadow:inset 0 0 0 1.5px var(--accent)}
 .pbr .pl{font-size:14.5px;line-height:1.25;display:flex;flex-wrap:wrap;align-items:center;column-gap:7px}
 .pbr .pl small{flex-basis:100%;font-size:12px;color:var(--soft);padding-inline-start:17px}
 .pbr .dot{width:10px;height:10px;border-radius:3px;flex:none}
