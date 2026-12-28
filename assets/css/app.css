@@ -435,3 +435,23 @@ td .abs{color:var(--fail);font-size:13px}
 }
 .stpaper td.why{text-align:start;font-size:.92em;line-height:1.45}
 .stpaper .stnote{break-after:avoid}
+
+/* ===== تقسيم الفصل إلى ثلاث مئات ===== */
+/* بطاقة الدفتر والمشاركة: إطار لكل شهر، وفيه الدفتر ثم المشاركة */
+.cards .fields.work{grid-template-columns:repeat(2,minmax(0,1fr));max-width:600px}
+.wm{padding:9px 9px 10px;border-radius:14px;border:1.5px solid color-mix(in srgb,var(--accent) 26%,var(--grid));background:color-mix(in srgb,var(--accent) 6%,var(--card));display:flex;flex-direction:column;gap:8px}
+.wm-t{color:var(--accent);font-size:14px;line-height:1.2;text-align:center}
+.wm .f{flex-direction:row;align-items:center;gap:8px}
+.wm .f .lb{flex:0 0 3.9em;font-size:14px;color:var(--ink);padding:0;overflow:visible}
+.wm .f input{flex:1}
+/* درجة العملي المدخلة على التقسيم القديم */
+.cards .f .oldg{font-size:12px;line-height:1.2;color:var(--wait);text-align:center;white-space:nowrap}
+/* نتيجة الفصل */
+.rvw{margin-top:14px}
+.rvw button{padding:8px 14px;font-size:14.5px}
+.semt th{white-space:normal;line-height:1.3}
+.semt td.nm{white-space:normal;line-height:1.35}
+.semt td.avg{background:var(--tint);font-size:16.5px}
+@media (max-width:600px){.semt th,.semt td{padding:9px 4px}.semt th{font-size:12px}.semt td.nm{min-width:6.5em}}
+/* الشعبة الكبيرة (٦٦ طالبة) مع التوقيع في صفحتين */
+@media print{.paper table.tight td{padding:2px 3px;line-height:1.4}.paper .sum,.paper .sign{break-inside:avoid}}

@@ -4,12 +4,23 @@ var Calc = (function () {
   'use strict';
 
   var SECTIONS = ['أ', 'ب', 'ج'];
+  /* رقم تقسيم الدرجات. الموقع والخادم يتأكدان أنهما على التقسيم نفسه */
+  var SPLIT = 2;
 
   function monthParts() {
     return [
       { k: 't', label: 'نظري', max: 60, status: true },
-      { k: 'p', label: 'عملي', max: 20, status: true },
-      { k: 'a', label: 'النشاط', max: 20, status: false }
+      { k: 'p', label: 'عملي', max: 40, status: true }
+    ];
+  }
+  /* المئة الثالثة للفصل: دفتر ٢٠ ومشاركة ٣٠ لكل شهر. mon: الشهر الذي يتبعه الجزء */
+  var WORK_MONTHS = ['الشهر الأول', 'الشهر الثاني'];
+  function workParts() {
+    return [
+      { k: 'd1', label: 'دفتر', max: 20, status: false, mon: 0 },
+      { k: 's1', label: 'مشاركة', max: 30, status: false, mon: 0 },
+      { k: 'd2', label: 'دفتر', max: 20, status: false, mon: 1 },
+      { k: 's2', label: 'مشاركة', max: 30, status: false, mon: 1 }
     ];
   }
   function bigParts() {
@@ -26,10 +37,12 @@ var Calc = (function () {
   var EXAMS = [
     { key: 'm1', name: 'الفصل الأول · الشهر الأول', short: 'الفصل ١ الشهر ١', parts: monthParts() },
     { key: 'm2', name: 'الفصل الأول · الشهر الثاني', short: 'الفصل ١ الشهر ٢', parts: monthParts() },
+    { key: 'w1', name: 'الفصل الأول · الدفتر والمشاركة', short: 'الفصل ١ الدفتر والمشاركة', parts: workParts(), work: true },
     { key: 'x1', name: 'الفصل الأول · الامتحان النظري الثالث', short: 'الفصل ١ الثالث', parts: thirdParts(), opt: true, sem: ['m1', 'm2'] },
     { key: 'mid', name: 'امتحان نصف السنة', short: 'نصف السنة', parts: bigParts() },
     { key: 'm3', name: 'الفصل الثاني · الشهر الأول', short: 'الفصل ٢ الشهر ١', parts: monthParts() },
     { key: 'm4', name: 'الفصل الثاني · الشهر الثاني', short: 'الفصل ٢ الشهر ٢', parts: monthParts() },
+    { key: 'w2', name: 'الفصل الثاني · الدفتر والمشاركة', short: 'الفصل ٢ الدفتر والمشاركة', parts: workParts(), work: true },
     { key: 'x2', name: 'الفصل الثاني · الامتحان النظري الثالث', short: 'الفصل ٢ الثالث', parts: thirdParts(), opt: true, sem: ['m3', 'm4'] },
     { key: 'fin', name: 'الامتحان النهائي', short: 'النهائي', parts: bigParts() }
   ];
@@ -74,7 +87,8 @@ var Calc = (function () {
   function round2(x) { return Math.round(x * 100 + 1e-9 * (x >= 0 ? 1 : -1)) / 100; }
   function roundHalfUp(x) { return Math.floor(x + 0.5 + 1e-9); }
 
-  function semester(a, b) { return isNum(a) && isNum(b) ? round2((a + b) / 2) : null; }
+  /* معدل الفصل = (الشهر الأول + الشهر الثاني + الدفتر والمشاركة) ÷ ٣ */
+  function semester(a, b, w) { return isNum(a) && isNum(b) && isNum(w) ? round2((a + b + w) / 3) : null; }
   /* درجة النظري في امتحان: الغائبة صفر، والفارغة أو المؤجلة null */
   function theory(rec) {
     if (!rec) return null;
@@ -88,12 +102,26 @@ var Calc = (function () {
     var drop = Math.min(a, b) >= x ? 'x' : a <= b ? 'a' : 'b';
     return { drop: drop, avg: round2((a + b + x - Math.min(a, b, x)) / 2) };
   }
-  /* معدل الفصل مع الامتحان الثالث إن وُجد. العملي والنشاط لا يتغيران */
-  function semesterBest(total1, total2, rec1, rec2, recX) {
-    var base = semester(total1, total2), x = theory(recX);
-    if (base === null || x === null) return base;
-    var low = Math.min(theory(rec1), theory(rec2));
-    return x > low ? round2((total1 + total2 - low + x) / 2) : base;
+  /* سجل شهر من التقسيم القديم (عملي من ٢٠ ونشاط من ٢٠) → السجل الجديد.
+     الحالة تنتقل، ودرجة العملي القديمة تبقى للتذكير في po ولا تُحتسب. */
+  function fromOld(rec) {
+    var ps = rec.ps || 'h', o = { t: present(rec.t) ? rec.t : null, ts: rec.ts || 'h', p: ps === 'a' ? 0 : null, ps: ps };
+    if (ps !== 'a' && present(rec.p)) o.po = rec.p;
+    return o;
+  }
+  /* المئات الثلاث كما تُحتسب في المعدل. إذا كان النظري الثالث أعلى من أقل الشهرين يحل محله في مجموع ذلك الشهر.
+     up: الشهر الذي ارتفع ('a' الأول، 'b' الثاني) أو null */
+  function semesterParts(g, sem) {
+    g = g || {};
+    var k = sem === 2 ? ['m3', 'm4', 'w2', 'x2'] : ['m1', 'm2', 'w1', 'x1'];
+    var a = examTotal(k[0], g[k[0]]), b = examTotal(k[1], g[k[1]]), w = examTotal(k[2], g[k[2]]);
+    var ta = theory(g[k[0]]), tb = theory(g[k[1]]), x = theory(g[k[3]]), up = null;
+    if (isNum(a) && isNum(b) && isNum(x)) {
+      var d = bestTheory(ta, tb, x).drop;
+      if (d === 'a') { a = round2(a - ta + x); up = 'a'; }
+      if (d === 'b') { b = round2(b - tb + x); up = 'b'; }
+    }
+    return { a: a, b: b, w: w, up: up, avg: semester(a, b, w) };
   }
   function sai(f1, mid, f2) {
     return isNum(f1) && isNum(mid) && isNum(f2) ? roundHalfUp((f1 + mid + f2) / 3) : null;
@@ -119,10 +147,10 @@ var Calc = (function () {
     grades = grades || {}; cfg = cfg || {};
     var r = {};
     EXAMS.forEach(function (e) { r[e.key] = examTotal(e.key, grades[e.key]); });
-    r.f1 = semesterBest(r.m1, r.m2, grades.m1, grades.m2, grades.x1);
-    r.f2 = semesterBest(r.m3, r.m4, grades.m3, grades.m4, grades.x2);
-    r.f1up = r.f1 !== semester(r.m1, r.m2); /* ارتفع بسبب الامتحان الثالث */
-    r.f2up = r.f2 !== semester(r.m3, r.m4);
+    var s1 = semesterParts(grades, 1), s2 = semesterParts(grades, 2);
+    r.f1 = s1.avg; r.f2 = s2.avg;
+    r.f1up = isNum(r.f1) && !!s1.up; /* ارتفع بسبب الامتحان الثالث */
+    r.f2up = isNum(r.f2) && !!s2.up;
     r.sai = sai(r.f1, r.mid, r.f2);
     r.finCurved = curve(r.fin, cfg.curve, cfg.curveWho);
     r.curved = isNum(r.fin) && r.finCurved !== r.fin;
@@ -222,9 +250,9 @@ var Calc = (function () {
   }
 
   return {
-    SECTIONS: SECTIONS, EXAMS: EXAMS, STATUS_WORD: STATUS_WORD, exam: exam,
+    SPLIT: SPLIT, fromOld: fromOld, SECTIONS: SECTIONS, EXAMS: EXAMS, STATUS_WORD: STATUS_WORD, exam: exam,
     examTotal: examTotal, hasPostponed: hasPostponed, waitingPostponed: waitingPostponed,
-    round2: round2, roundHalfUp: roundHalfUp, semester: semester, theory: theory, bestTheory: bestTheory, sai: sai, isFail: isFail,
+    round2: round2, roundHalfUp: roundHalfUp, semester: semester, semesterParts: semesterParts, WORK_MONTHS: WORK_MONTHS, theory: theory, bestTheory: bestTheory, sai: sai, isFail: isFail,
     curve: curve, finalGrade: finalGrade, applyRound: applyRound, studentResult: studentResult,
     toHindi: toHindi, toLatin: toLatin, toWestern: toWestern, setDigits: setDigits, getDigits: getDigits, parseNum: parseNum, fmt: fmt, validPart: validPart,
     normName: normName, nameKey: nameKey, normSection: normSection, parseStudentRows: parseStudentRows,

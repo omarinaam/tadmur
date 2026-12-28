@@ -19,6 +19,7 @@ var DemoServer = (function () {
   Sheet.prototype.getLastRow = function () { var n = 0; this.d.forEach(function (r, i) { if (r && r.some(function (v) { return v !== '' && v != null; })) n = i + 1; }); return n; };
   Sheet.prototype.getLastColumn = function () { var n = 0; this.d.forEach(function (r) { (r || []).forEach(function (v, j) { if (v !== '' && v != null) n = Math.max(n, j + 1); }); }); return n; };
   Sheet.prototype.getDataRange = function () { return new Range(this, 1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); };
+  Sheet.prototype.copyTo = function () { var d = JSON.parse(JSON.stringify(this.d)); return { setName: function (n) { store[n] = d; return this; } }; };
   Sheet.prototype.getRange = function (r, c, nr, nc) { return new Range(this, r, c, nr || 1, nc || 1); };
   Sheet.prototype.setFrozenRows = Sheet.prototype.setRightToLeft = Sheet.prototype.insertRowsAfter = Sheet.prototype.insertColumnsAfter = function () {};
   Sheet.prototype.getName = function () { return ''; };
@@ -33,7 +34,7 @@ var DemoServer = (function () {
   var LockService = { getScriptLock: function () { return { tryLock: function () { return true; }, waitLock: function () {}, releaseLock: function () {} }; } };
   var cache = {};
   var CacheService = { getScriptCache: function () { return { get: function (k) { return cache[k] || null; }, put: function (k, v) { cache[k] = v; }, remove: function (k) { delete cache[k]; } }; } };
-  var Utilities = { formatDate: function (d) { return d.toISOString().slice(0, 10); } };
+  var Utilities = { sleep: function () {}, formatDate: function (d) { return d.toISOString().slice(0, 10); } };
   /* ===================================================================
      نظام درجات الحاسوب — ثانوية تدمر للبنات
      الخادم (Google Apps Script). يُنشر كـ Web App ويستقبل طلبات الموقع.
@@ -62,25 +63,71 @@ var DemoServer = (function () {
   var WHO_WORD = { fail: 'الراسبات', all: 'الجميع' };
   var ROUND_WORD = { none: 'بدون', ceil: 'للأعلى', floor: 'للأدنى' };
   
-  /* ترتيب أعمدة ورقة الدرجات */
+  var BACKUP = 'الدرجات قبل التقسيم الجديد';
+  var OLD_P = ' (القديم من ٢٠)', OLD_A = ' (القديم)';
+  
+  /* ترتيب أعمدة ورقة الدرجات.
+     الأعمدة الموجودة قبل التقسيم الجديد لا تتحرك: العملي من ٢٠ والنشاط يبقيان في مكانهما للرجوع إليهما ولا يُحسبان.
+     العملي من ٤٠ والدفتر والمشاركة أعمدة جديدة في آخر الورقة. */
   function gradeLayout_() {
     var head = ['المعرف', 'السنة', 'الشعبة', 'اسم الطالبة'];
-    var map = {};
+    var map = {}, old = {}, names = {};
+    function add(h) { head.push(h); return head.length - 1; }
     Calc.EXAMS.forEach(function (e) {
-      map[e.key] = {};
-      if (e.opt) return;
-      e.parts.forEach(function (p) {
-        map[e.key][p.k] = head.length; head.push(e.name + ' - ' + p.label);
-        if (p.status) { map[e.key][p.k + 's'] = head.length; head.push(e.name + ' - حالة ' + p.label); }
-      });
-      map[e.key].total = head.length; head.push(e.name + ' - المجموع');
+      var m = map[e.key] = {};
+      if (e.opt || e.work) return;
+      m.t = add(e.name + ' - نظري'); m.ts = add(e.name + ' - حالة نظري');
+      if (/^m/.test(e.key) && e.key !== 'mid') {
+        var o = old[e.key] = {};
+        o.p = add(e.name + ' - عملي' + OLD_P); names[o.p] = e.name + ' - عملي';
+        o.ps = add(e.name + ' - حالة عملي' + OLD_P); names[o.ps] = e.name + ' - حالة عملي';
+        o.a = add(e.name + ' - النشاط' + OLD_A); names[o.a] = e.name + ' - النشاط';
+      } else { m.p = add(e.name + ' - عملي'); m.ps = add(e.name + ' - حالة عملي'); }
+      m.total = add(e.name + ' - المجموع');
     });
     var comp = {};
-    COMPUTED.forEach(function (c) { comp[c[0]] = head.length; head.push(c[1]); });
-    /* الامتحان الثالث في آخر الورقة حتى لا تتحرك الأعمدة الموجودة */
-    Calc.EXAMS.forEach(function (e) { if (e.opt) { map[e.key].t = head.length; head.push(e.name); } });
-    return { head: head, map: map, comp: comp };
+    COMPUTED.forEach(function (c) { comp[c[0]] = add(c[1]); });
+    Calc.EXAMS.forEach(function (e) { if (e.opt) map[e.key].t = add(e.name); });
+    Object.keys(old).forEach(function (k) {
+      var n = Calc.exam(k).name;
+      map[k].p = add(n + ' - عملي من ٤٠'); map[k].ps = add(n + ' - حالة عملي من ٤٠');
+    });
+    Calc.EXAMS.forEach(function (e) {
+      if (!e.work) return;
+      e.parts.forEach(function (p) { map[e.key][p.k] = add(e.name + ' - ' + p.label + ' ' + Calc.WORK_MONTHS[p.mon]); });
+      map[e.key].total = add(e.name + ' - المجموع');
+    });
+    /* old: أعمدة التقسيم القديم. names: عناوينها قبل التغيير */
+    return { head: head, map: map, comp: comp, old: old, names: names };
   }
+  
+  /* ===== الانتقال إلى التقسيم الجديد =====
+     يعمل مرة واحدة على ورقة فيها درجات من قبل: نسخة كاملة من الورقة أولاً، ثم الأعمدة الجديدة في آخرها.
+     إذا انقطع في الوسط يُكمل في المرة التالية، ولا يستبدل النسخة المحفوظة. */
+  function upgrade_(ss) {
+    var gs = sheet_(ss, SH.grades), L = gradeLayout_(), n = gs.getLastColumn();
+    if (n >= L.head.length) return false;
+    /* عمود أضافه أحد بعد الأعمدة الأصلية: نتوقف قبل أن نكتب فوقه */
+    var first = L.map.m1.p;
+    if (n > first && gs.getDataRange().getValues().some(function (r) { return r.slice(first).some(function (v, i) { return str_(v) !== '' && str_(v) !== L.head[first + i]; }); })) {
+      throw codeErr_('في ورقة «الدرجات» أعمدة مضافة بعد الأعمدة الأصلية. انقليها إلى ورقة أخرى ثم أعيدي المحاولة، حتى لا يُكتب فوقها.', 'SHEET');
+    }
+    if (gs.getLastRow() > 1 && !ss.getSheetByName(BACKUP)) gs.copyTo(ss).setName(BACKUP);
+    fit_(gs, 1, L.head.length);
+    /* الأعمدة المحسوبة أولاً، والعناوين في آخر خطوة لأنها علامة اكتمال الانتقال */
+    var cfgs = {}, all = rows_(gs).map(function (r) {
+      r = full_(r, L);
+      var y = str_(r[1]), c = cfgs[y] = cfgs[y] || sectionCfg_(ss, y);
+      writeComputed_(r, L, c[str_(r[2])]);
+      return r;
+    });
+    if (all.length) put_(gs, 2, 1, all);
+    var was = gs.getRange(1, 1, 1, L.head.length).getValues()[0];
+    put_(gs, 1, 1, [L.head.map(function (h, i) { return str_(was[i]) === '' || str_(was[i]) === L.names[i] ? h : was[i]; })]);
+    try { gs.getRange(1, 1, 1, L.head.length).setBackground('#13306b').setFontColor('#ffffff'); } catch (e) {}
+    return true;
+  }
+  function full_(r, L) { while (r.length < L.head.length) r.push(''); return r.slice(0, L.head.length); }
   
   /* ===== نقاط الدخول ===== */
   /* الموقع يستدعي هذا الرابط عند فتح الصفحة: نقرأ البيانات ونجهّزها أثناء كتابة الرمز.
@@ -107,6 +154,8 @@ var DemoServer = (function () {
   
   function handle_(req) {
     var a = req.action;
+    /* صفحة قديمة ما زالت مفتوحة أو لم تُرفع ملفاتها: لا نقبل منها درجات على التقسيم القديم */
+    if (Number(req.v) !== Calc.SPLIT) throw codeErr_('هذه صفحة قديمة من الموقع. حدّثي الصفحة. إذا بقيت الرسالة فملفات الموقع الجديدة لم تُرفع بعد.', 'VER');
     if (a === 'login') return login_(req);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var settings = getSettings_(ss);
@@ -115,14 +164,14 @@ var DemoServer = (function () {
     if (!ACTIONS.hasOwnProperty(a)) throw new Error('عملية غير معروفة');
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(20000)) throw codeErr_('النظام مشغول بحفظ آخر. انتظري لحظات ثم أعيدي الحفظ.', 'BUSY');
-    try { return ACTIONS[a](ss, req); }
+    try { upgrade_(ss); return ACTIONS[a](ss, req); }
     finally { newVersion_(); lock.releaseLock(); }
   }
   
   /* ===== تسريع الدخول =====
      عند فتح الصفحة تُقرأ الأوراق وتوضع النتيجة في الذاكرة المؤقتة، فيجدها الدخول جاهزة.
      تُستعمل مرة واحدة فقط، وتنتهي بعد ١٠ دقائق، ويلغيها أي حفظ (رقم النسخة). */
-  function snapKey_() { return 'snap' + (CacheService.getScriptCache().get('ver') || '0'); }
+  function snapKey_() { return 'snap' + Calc.SPLIT + '-' + (CacheService.getScriptCache().get('ver') || '0'); }
   function newVersion_() { CacheService.getScriptCache().put('ver', String(Date.now()) + Math.random(), 21600); }
   function readAll_() {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -132,15 +181,31 @@ var DemoServer = (function () {
   function prepare_() {
     var cache = CacheService.getScriptCache(), key = snapKey_();
     cache.put('busy', '1', 15);
-    try { cache.put(key, JSON.stringify(readAll_()), 600); }
+    try { snapPut_(cache, key, JSON.stringify(readAll_())); }
     finally { cache.remove('busy'); }
+  }
+  /* الذاكرة المؤقتة لا تقبل قيمة أكبر من ١٠٠ كيلوبايت، فنقسم البيانات إلى أجزاء */
+  var SNAP_PART = 30000;
+  function snapPut_(cache, key, str) {
+    var n = Math.ceil(str.length / SNAP_PART);
+    for (var i = 0; i < n; i++) cache.put(key + '-' + i, str.substr(i * SNAP_PART, SNAP_PART), 600);
+    cache.put(key, String(n), 590);
+  }
+  function snapGet_(cache, key) {
+    var n = Number(cache.get(key) || 0), out = '';
+    for (var i = 0; i < n; i++) {
+      var part = cache.get(key + '-' + i);
+      if (!part) return null;
+      out += part;
+    }
+    return out || null;
   }
   /* الدخول يعيد البيانات مباشرة بطلب واحد */
   function login_(req) {
-    var cache = CacheService.getScriptCache(), key = snapKey_(), hit = cache.get(key);
+    var cache = CacheService.getScriptCache(), key = snapKey_(), hit = snapGet_(cache, key);
     /* الرمز كُتب بسرعة والتجهيز ما زال يعمل: ننتظر نتيجته بدل قراءة الأوراق من البداية */
-    for (var i = 0; !hit && i < 20 && cache.get('busy'); i++) { Utilities.sleep(150); hit = cache.get(key); }
-    if (!hit) hit = cache.get(key);
+    for (var i = 0; !hit && i < 20 && cache.get('busy'); i++) { Utilities.sleep(150); hit = snapGet_(cache, key); }
+    if (!hit) hit = snapGet_(cache, key);
     var all = hit ? JSON.parse(hit) : readAll_();
     checkPin_(all.pin, req.pin);
     cache.remove('pinFails');
@@ -162,7 +227,12 @@ var DemoServer = (function () {
   
   /* ===== إنشاء الأوراق ===== */
   function setup() {
-    ensureSheets_(SpreadsheetApp.getActiveSpreadsheet());
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    ensureSheets_(ss);
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(20000)) throw new Error('النظام مشغول بحفظ درجات. انتظر لحظات ثم شغّل setup مرة أخرى.');
+    try { upgrade_(ss); }
+    finally { newVersion_(); lock.releaseLock(); }
   }
   
   /* الورقة بالاسم. إذا لم توجد: أول تشغيل ننشئها، وإلا نطلب إرجاعها حتى لا تُستبدل بورقة فارغة */
@@ -282,16 +352,23 @@ var DemoServer = (function () {
   function rowToGrades_(row, L) {
     var g = {};
     Calc.EXAMS.forEach(function (e) {
-      var rec = {}, any = false;
+      var rec = {}, any = false, m = L.map[e.key], o = L.old[e.key];
       e.parts.forEach(function (p) {
-        var v = cellNum_(row[L.map[e.key][p.k]]);
+        var v = cellNum_(row[m[p.k]]);
         rec[p.k] = v; if (v !== null) any = true;
         if (p.status) {
-          var w = str_(row[L.map[e.key][p.k + 's']]);
+          var w = str_(row[m[p.k + 's']]);
           rec[p.k + 's'] = WORD_TO_ST[w] || 'h';
           if (w) any = true;
         }
       });
+      /* عملي هذا الشهر لم يُدخل بعد من ٤٠: نأخذ حالته القديمة، ونُظهر درجته القديمة للتذكير فقط */
+      if (o && rec.p === null) {
+        var was = Calc.fromOld({ t: rec.t, ts: rec.ts, p: cellNum_(row[o.p]), ps: WORD_TO_ST[str_(row[o.ps])] || 'h' });
+        if (was.po !== undefined || str_(row[o.ps])) any = true;
+        if (!str_(row[m.ps])) { rec.p = was.p; rec.ps = was.ps; }
+        if (rec.p === null && was.po !== undefined) rec.po = was.po;
+      }
       if (any) g[e.key] = rec;
     });
     return g;
@@ -331,7 +408,7 @@ var DemoServer = (function () {
         if (str_(r[1]) === year) grades[str_(r[0])] = rowToGrades_(r, L);
       });
     }
-    return { ok: true, settings: settings, years: years, year: year, students: students, grades: grades, sections: year ? sectionCfg_(ss, year) : {} };
+    return { ok: true, split: Calc.SPLIT, settings: settings, years: years, year: year, students: students, grades: grades, sections: year ? sectionCfg_(ss, year) : {} };
   }
   
   var ACTIONS = {
@@ -428,7 +505,7 @@ var DemoServer = (function () {
       var stud = {};
       rows_(sheet_(ss, SH.students)).forEach(function (r) { if (str_(r[1]) === year) stud[str_(r[0])] = r; });
       var gs = sheet_(ss, SH.grades);
-      var all = rows_(gs).map(function (r) { while (r.length < L.head.length) r.push(''); return r.slice(0, L.head.length); });
+      var all = rows_(gs).map(function (r) { return full_(r, L); });
       var idx = {};
       all.forEach(function (r, i) { if (str_(r[1]) === year) idx[str_(r[0])] = i; });
       var cfgs = sectionCfg_(ss, year);
@@ -462,7 +539,6 @@ var DemoServer = (function () {
         writeComputed_(r, L, cfgs[str_(s[2])]);
         changed.push(i);
       });
-      if (ex.opt) addHead_(gs, L.head);
       putChanged_(gs, all, changed);
       return { ok: true, saved: changed.length };
     },
@@ -514,14 +590,6 @@ var DemoServer = (function () {
     }
   };
   
-  /* عناوين الأعمدة الجديدة في ورقة أُنشئت قبل إضافة الامتحان الثالث */
-  function addHead_(gs, head) {
-    var n = gs.getLastColumn();
-    if (n >= head.length) return;
-    put_(gs, 1, n + 1, [head.slice(n)]);
-    try { gs.getRange(1, n + 1, 1, head.length - n).setBackground('#13306b').setFontColor('#ffffff'); } catch (e) {}
-  }
-  
   /* إعادة حساب الأعمدة المحسوبة لشعبة */
   function recompute_(ss, year, sec) {
     var L = gradeLayout_(), gs = sheet_(ss, SH.grades);
@@ -530,8 +598,7 @@ var DemoServer = (function () {
     var cfg = sectionCfg_(ss, year)[sec];
     var changed = [];
     all = all.map(function (r, i) {
-      while (r.length < L.head.length) r.push('');
-      r = r.slice(0, L.head.length);
+      r = full_(r, L);
       if (str_(r[1]) === year && str_(r[2]) === sec) { writeComputed_(r, L, cfg); changed.push(i); }
       return r;
     });

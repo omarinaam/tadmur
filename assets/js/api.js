@@ -8,7 +8,7 @@ var API = (function () {
   function setPin(p) { pin = p; }
 
   function call(action, data) {
-    var body = JSON.stringify(Object.assign({ pin: pin, action: action }, data || {}));
+    var body = JSON.stringify(Object.assign({ pin: pin, action: action, v: Calc.SPLIT }, data || {}));
     var p;
     if (demo) {
       p = new Promise(function (res) { setTimeout(function () { res(DemoServer.post(body)); }, 120); });

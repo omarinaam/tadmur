@@ -94,6 +94,8 @@
     return call('load', { year: year || S.year }).then(applyLoad);
   }
   function applyLoad(o) {
+    /* الخادم القديم يحسب العملي من ٢٠: لا نفتح الدرجات معه حتى لا تختلط */
+    if (o.split !== C.SPLIT) throw new Error('الموقع على التقسيم الجديد، وسكربت Google ما زال على القديم. انشري ملف Code.gs الجديد ثم حدّثي الصفحة.');
     {
       S.settings = o.settings; S.years = o.years; S.year = o.year;
       applyDigits(S.settings.digits === 'عربية' ? 'latin' : 'hindi');
@@ -493,11 +495,11 @@
     var ex = C.exam(S.exam), list = activeIn(S.sec);
     var tabs = '<div class="exams" id="exams">' + C.EXAMS.map(function (e) {
       var st = examState(S.sec, e.key);
-      return '<button type="button" data-ex="' + e.key + '" class="' + (e.key === S.exam ? 'on' : '') + '">' + e.short + '<small>' + e.parts.map(function (p) { return p.label; }).join(' · ') + (e.opt ? ' · اختياري' : '') + (st.done ? ' · مكتمل' : '') + '</small></button>';
+      return '<button type="button" data-ex="' + e.key + '" class="' + (e.key === S.exam ? 'on' : '') + '">' + e.short + '<small>' + (e.work ? e.parts.slice(0, 2) : e.parts).map(function (p) { return p.label; }).join(' · ') + (e.opt ? ' · اختياري' : '') + (st.done ? ' · مكتمل' : '') + '</small></button>';
     }).join('') + '</div>';
     v.innerHTML = '<header class="top"><h1>إدخال الدرجات</h1>' + yearPill() + '</header>' + secBtns() + tabs +
-      (ex.opt ? '<p class="muted" style="margin:0 0 14px;font-size:14px">يُحتسب أعلى امتحانين نظري من الثلاثة ويُترك الأقل. العملي والنشاط لا يتغيران. اتركي الخانة فارغة لمن لم تمتحن.</p>' : '') +
-      '<div class="tools" style="margin-top:0' + (ex.opt ? ';display:none' : '') + '"><div class="seg" id="gf"><button type="button" data-f="all" class="' + (S.filter === 'all' ? 'on' : '') + '">كل الطالبات</button><button type="button" data-f="p" class="' + (S.filter === 'p' ? 'on' : '') + '">المؤجلات فقط</button></div></div>' +
+      (ex.opt ? '<p class="muted" style="margin:0 0 14px;font-size:14px">يُحتسب أعلى امتحانين نظري من الثلاثة ويُترك الأقل. العملي والدفتر والمشاركة لا تتغير. اتركي الخانة فارغة لمن لم تمتحن.</p>' : '') +
+      '<div class="tools" style="margin-top:0' + (ex.opt || ex.work ? ';display:none' : '') + '"><div class="seg" id="gf"><button type="button" data-f="all" class="' + (S.filter === 'all' ? 'on' : '') + '">كل الطالبات</button><button type="button" data-f="p" class="' + (S.filter === 'p' ? 'on' : '') + '">المؤجلات فقط</button></div></div>' +
       (list.length ? '<div class="cards" id="glist">' + list.map(function (s, i) { return gRow(s, i, ex); }).join('') + '</div>' +
         '<div class="panel empty" id="gnone" hidden><h2>لا توجد مؤجلات في هذا الامتحان</h2><p>كل طالبات شعبة ' + S.sec + ' لهن درجات أو حالة غائبة.</p></div>' +
         '<div class="savebar no-print"><div class="t" id="gsum"></div><button class="btn" id="gsave" type="button">حفظ درجات الشعبة</button></div>'
@@ -554,15 +556,18 @@
     var cells = ex.parts.map(function (p) {
       var st = p.status ? rec[p.k + 's'] : 'h', v = rec[p.k], box;
       if (st === 'a') box = '<span class="ph a">غائبة · ٠</span>';
-      else box = '<input inputmode="decimal" enterkeyhint="next" autocomplete="off" aria-label="' + esc(p.label + ' ' + s.name) + '" data-k="' + p.k + '" data-m="' + p.max + '" class="' + (st === 'p' ? 'pp' : '') + '" placeholder="' + (st === 'p' ? 'بعد التأجيل' : '') + '" value="' + (C.isNum(v) ? F(v) : '') + '">';
+      else box = '<input inputmode="decimal" enterkeyhint="next" autocomplete="off" aria-label="' + esc(p.label + (ex.work ? ' ' + C.WORK_MONTHS[p.mon] : '') + ' ' + s.name) + '" data-k="' + p.k + '" data-m="' + p.max + '" class="' + (st === 'p' ? 'pp' : '') + '" placeholder="' + (st === 'p' ? 'بعد التأجيل' : '') + '" value="' + (C.isNum(v) ? F(v) : '') + '">';
       var sel = p.status ? '<select class="stsel ' + st + '" data-sk="' + p.k + '" aria-label="' + esc('حالة ' + p.label + ' ' + s.name) + '">' +
         [['h', 'حاضرة'], ['p', 'مؤجلة'], ['a', 'غائبة']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === st ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>' : '';
       var note = st === 'p' && C.isNum(v) ? '<span class="done">امتُحنت لاحقاً ✓</span>' : '';
+      if (C.isNum(rec[p.k + 'o']) && !C.isNum(v)) note += '<span class="oldg">السابقة ' + F(rec[p.k + 'o']) + ' من ' + H(20) + '</span>';
       return '<div class="f"><span class="lb">' + p.label + '</span>' + box + sel + note + '</div>';
-    }).join('');
+    });
+    if (ex.work) cells = C.WORK_MONTHS.map(function (m, k) { return '<div class="wm"><div class="wm-t">' + m + '</div>' + cells.filter(function (x, j) { return ex.parts[j].mon === k; }).join('') + '</div>'; });
+    cells = cells.join('');
     return '<div class="g" data-id="' + esc(s.id) + '"><div class="who"><span class="nmpill"><span class="no">' + H(i + 1) + '</span>' + esc(s.name) + '</span>' +
       '<div class="tot"><span>المجموع</span><b class="' + (C.isFail(t) ? 'f' : '') + '">' + (t === null ? '<span class="inc">غير مكتمل</span>' : F(t)) + '</b></div></div>' +
-      '<div class="fields c' + ex.parts.length + '">' + cells + '</div></div>';
+      '<div class="fields ' + (ex.work ? 'work' : 'c' + ex.parts.length) + '">' + cells + '</div></div>';
   }
   function rowEl(id) { return $('#glist .g[data-id="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]'); }
   function redrawRow(id, focusKey) {
@@ -621,12 +626,12 @@
     var vis = $$('#glist .g:not(.hide)').length;
     el.innerHTML = bad ? '<span class="bad-msg">' + H(bad) + ' درجة غير صحيحة</span>'
       : ex.opt ? '<b>' + H(comp) + '</b> ' + (comp === 1 ? 'طالبة لها' : 'طالبات لهن') + ' امتحان ثالث' + (S.dirty ? '<br><span style="color:var(--wait)">غير محفوظة</span>' : '')
-      : S.filter === 'p' ? '<b>' + H(vis) + '</b> ' + (vis === 1 ? 'طالبة مؤجلة' : 'طالبات مؤجلات') + (S.dirty ? '<br><span style="color:var(--wait)">غير محفوظة</span>' : '')
+      : S.filter === 'p' && !ex.work ? '<b>' + H(vis) + '</b> ' + (vis === 1 ? 'طالبة مؤجلة' : 'طالبات مؤجلات') + (S.dirty ? '<br><span style="color:var(--wait)">غير محفوظة</span>' : '')
       : '<b>' + H(comp) + ' من ' + H(ids.length) + '</b> مكتملة' + (pp ? ' · ' + H(pp) + ' مؤجل' : '') + (ab ? ' · ' + H(ab) + ' غائب' : '') + (S.dirty ? '<br><span style="color:var(--wait)">غير محفوظة</span>' : '');
     $('#gsave').disabled = bad > 0;
   }
   function applyFilter() {
-    var shown = 0, onlyP = S.filter === 'p' && !C.exam(S.exam).opt;
+    var shown = 0, onlyP = S.filter === 'p' && !C.exam(S.exam).opt && !C.exam(S.exam).work;
     $$('#glist .g').forEach(function (g) {
       var h = onlyP && !C.waitingPostponed(S.exam, S.draft.recs[g.dataset.id]);
       g.classList.toggle('hide', h); if (!h) shown++;
@@ -635,7 +640,8 @@
     summary();
     fitNames($('#glist'));
   }
-  function clean(rec) { var o = {}; Object.keys(rec).forEach(function (k) { if (k !== '__bad') o[k] = rec[k]; }); return o; }
+  /* po (العملي القديم) للتذكير فقط، ولا معنى له بعد كتابة الدرجة من ٤٠ */
+  function clean(rec) { var o = {}; Object.keys(rec).forEach(function (k) { if (k !== '__bad' && !(k === 'po' && C.isNum(rec.p))) o[k] = rec[k]; }); return o; }
   function same(a, b) { return JSON.stringify(clean(a || {})) === JSON.stringify(clean(b || {})); }
   /* الصفوف التي تختلف عن المحفوظ في الخادم */
   function changedRows() {
@@ -662,6 +668,11 @@
     var d = null, ex;
     try { d = JSON.parse(localStorage.getItem(DKEY) || 'null'); ex = d && C.exam(d.exam); } catch (e) { d = null; }
     if (!d || !Array.isArray(d.rows) || S.years.indexOf(d.year) < 0 || C.SECTIONS.indexOf(d.sec) < 0) { clearDraft(); return; }
+    /* مسودة كُتبت قبل التقسيم الجديد: العملي فيها من ٢٠ */
+    d.rows.forEach(function (x) {
+      if ('a' in x.rec) x.rec = Object.assign({ id: x.rec.id }, C.fromOld(x.rec));
+      if (x.base && 'a' in x.base) x.base = C.fromOld(x.base);
+    });
     var cur = function (id) { return (S.grades[id] || {})[d.exam]; };
     var left = function () { return d.rows.filter(function (x) { return !same(cur(x.rec.id), noId(x.rec)); }); };
     if (d.year === S.year && !left().length) { clearDraft(); return; } /* وصلت إلى الخادم فعلاً */
@@ -731,10 +742,31 @@
     if (C.isNum(x)) return C.isFail(x) ? '<span class="fl">' + F(x) + '</span>' : F(x);
     return hasData ? '<span class="wait">غير مكتمل</span>' : '<span class="muted">—</span>';
   }
+  /* نتيجة الفصل: المئات الثلاث ثم المعدل */
+  function semTable(list, key) {
+    var sem = key === 'f2' ? 2 : 1, ks = sem === 2 ? ['m3', 'm4', 'w2'] : ['m1', 'm2', 'w1'], anyUp = false;
+    if (!list.length) return '<div class="empty"><p>لا توجد طالبات فعّالات في هذه الشعبة.</p></div>';
+    var rows = list.map(function (s, i) {
+      var g = S.grades[s.id] || {}, p = C.semesterParts(g, sem);
+      function c(x, k, up) { var h = cellR(x, !!g[k]); if (up) { anyUp = true; return '<span class="up">' + h + '</span>'; } return h; }
+      return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td><td>' + c(p.a, ks[0], p.up === 'a') + '</td><td>' + c(p.b, ks[1], p.up === 'b') + '</td><td>' + c(p.w, ks[2]) + '</td>' +
+        '<td class="avg">' + cellR(p.avg, ks.some(function (k) { return !!g[k]; })) + '</td></tr>';
+    }).join('');
+    return '<div class="rnd"><div class="t">معدل الفصل = (الشهر الأول + الشهر الثاني + الدفتر والمشاركة) ÷ ٣</div></div>' +
+      (anyUp ? '<p class="muted" style="margin:10px 16px;font-size:13.5px">الشهر بالأخضر: احتُسب فيه النظري الثالث بدل النظري الأقل.</p>' : '') +
+      '<div class="scroll"><table class="semt"><thead><tr><th>ت</th><th class="nm">اسم الطالبة</th><th>الشهر الأول</th><th>الشهر الثاني</th><th>الدفتر والمشاركة</th><th>المعدل</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
   function rResults() {
     var v = $('#v-results');
     if (!S.years.length) { noYear(v); return; }
     var c = cfg(S.sec), list = activeIn(S.sec);
+    var rv = S.rview || 'final';
+    var rtabs = '<div class="seg rvw" id="rview">' + [['f1', 'الفصل الأول'], ['f2', 'الفصل الثاني'], ['final', 'النتائج النهائية']].map(function (x) { return '<button type="button" data-v="' + x[0] + '" class="' + (x[0] === rv ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    function bindView() { $('#rview').addEventListener('click', function (e) { var b = e.target.closest('[data-v]'); if (!b) return; S.rview = b.dataset.v; rResults(); }); }
+    if (rv !== 'final') {
+      v.innerHTML = '<header class="top"><h1>النتائج</h1>' + yearPill() + '</header>' + secBtns() + rtabs + '<div class="panel" style="margin-top:14px">' + semTable(list, rv) + '</div>';
+      bindView(); return;
+    }
     var anyUp = false;
     function sem(x, up, has) { if (up) anyUp = true; return up ? '<span class="up">' + cellR(x, has) + '</span>' : cellR(x, has); }
     var rows = list.map(function (s, i) {
@@ -746,14 +778,15 @@
         '<td>' + (r.curved ? '<span class="up">' + cellR(r.finCurved, true) + '</span>' : '<span class="muted">—</span>') + '</td>' +
         '<td>' + cellR(r.final, has(['fin'])) + '</td><td>' + (C.isNum(r.finalRounded) ? cellR(r.finalRounded, true) : '<span class="muted">—</span>') + '</td></tr>';
     }).join('');
-    v.innerHTML = '<header class="top"><h1>النتائج النهائية</h1>' + yearPill() + '</header>' + secBtns() +
-      '<div class="panel" style="margin-top:16px">' +
+    v.innerHTML = '<header class="top"><h1>النتائج</h1>' + yearPill() + '</header>' + secBtns() + rtabs +
+      '<div class="panel" style="margin-top:14px">' +
       (c.curve ? '<div class="rnd"><div class="t">الكيرف مطبَّق: ' + F(c.curve) + ' درجات على ' + (c.curveWho === 'all' ? 'جميع الطالبات' : 'الراسبات') + ' في الامتحان النهائي</div><button class="btn ghost" data-go="curve" type="button">صفحة الكيرف</button></div>' : '') +
       '<div class="rnd"><div class="t">تقريب الدرجة النهائية لشعبة ' + S.sec + '<div class="muted" style="font-size:13.5px">الدرجة الأصلية تبقى محفوظة</div></div>' +
       '<div class="seg" id="rseg">' + [['none', 'بدون'], ['ceil', 'للأعلى'], ['floor', 'للأدنى']].map(function (x) { return '<button type="button" data-r="' + x[0] + '" class="' + (c.round === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
       (anyUp ? '<p class="muted" style="margin:10px 16px;font-size:13.5px">معدل الفصل بالأخضر: ارتفع بسبب الامتحان النظري الثالث.</p>' : '') +
       (list.length ? '<div class="scroll"><table><thead><tr><th>ت</th><th class="nm">اسم الطالبة</th><th>الفصل الأول</th><th>نصف السنة</th><th>الفصل الثاني</th><th>السعي</th><th>النهائي</th><th>النهائي بعد الكيرف</th><th>الدرجة النهائية</th><th>بعد التقريب</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
         : '<div class="empty"><p>لا توجد طالبات فعّالات في هذه الشعبة.</p></div>') + '</div>';
+    bindView();
     $('#rseg').addEventListener('click', function (e) {
       var b = e.target.closest('[data-r]'); if (!b || b.dataset.r === c.round) return;
       saveSec({ curve: c.curve, curveWho: c.curveWho, round: b.dataset.r }, null, b.dataset.r === 'none' ? 'أُلغي التقريب' : 'قُرّبت الدرجة النهائية ' + b.textContent, rResults);
@@ -818,8 +851,8 @@
      كل شيء يُحسب في المتصفح من البيانات المحمّلة عند الدخول (بدون أي طلب جديد للخادم)،
      والرسوم SVG/HTML بسيطة تُرسم فقط عند فتح الصفحة. */
   var ST_KEYS = [
-    ['m1', 'الفصل ١ الشهر ١', 'الشهر ١', 'ف١'], ['m2', 'الفصل ١ الشهر ٢', 'الشهر ٢', 'ف١'], ['f1', 'معدل الفصل الأول'],
-    ['mid', 'نصف السنة', 'نصف', 'السنة'], ['m3', 'الفصل ٢ الشهر ١', 'الشهر ١', 'ف٢'], ['m4', 'الفصل ٢ الشهر ٢', 'الشهر ٢', 'ف٢'], ['f2', 'معدل الفصل الثاني'],
+    ['m1', 'الفصل ١ الشهر ١', 'الشهر ١', 'ف١'], ['m2', 'الفصل ١ الشهر ٢', 'الشهر ٢', 'ف١'], ['w1', 'الفصل ١ الدفتر والمشاركة'], ['f1', 'معدل الفصل الأول'],
+    ['mid', 'نصف السنة', 'نصف', 'السنة'], ['m3', 'الفصل ٢ الشهر ١', 'الشهر ١', 'ف٢'], ['m4', 'الفصل ٢ الشهر ٢', 'الشهر ٢', 'ف٢'], ['w2', 'الفصل ٢ الدفتر والمشاركة'], ['f2', 'معدل الفصل الثاني'],
     ['sai', 'السعي السنوي'], ['fin', 'الامتحان النهائي', 'النهائي', ''], ['final', 'الدرجة النهائية']
   ];
   var ST_TREND = ['m1', 'm2', 'mid', 'm3', 'm4', 'fin'];
@@ -1065,7 +1098,13 @@
   function rReports() {
     var v = $('#v-reports');
     if (!S.years.length) { noYear(v); return; }
-    var tabs = C.EXAMS.map(function (e) { return [e.key, e.short]; }).concat([['final', 'النتائج النهائية']]);
+    var tabs = [];
+    C.EXAMS.forEach(function (e) {
+      tabs.push([e.key, e.short]);
+      if (e.key === 'x1') tabs.push(['f1', 'معدل الفصل ١']);
+      if (e.key === 'x2') tabs.push(['f2', 'معدل الفصل ٢']);
+    });
+    tabs.push(['final', 'النتائج النهائية']);
     v.innerHTML = '<header class="top"><h1>التقارير</h1>' + yearPill() + '<div class="hbtns"><button class="btn" id="printBtn" type="button">' + icon('print') + ' طباعة / حفظ PDF</button><button class="btn ghost" id="xlsBtn" type="button">' + icon('xls') + ' تصدير Excel</button></div></header>' +
       secBtns() + '<div class="exams" id="rexams" style="margin-top:12px">' + tabs.map(function (t) { return '<button type="button" data-rx="' + t[0] + '" class="' + (t[0] === S.rexam ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>' +
       '<div class="paper" id="paper">' + paper() + '</div>';
@@ -1092,23 +1131,48 @@
     var wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'شعبة ' + S.sec);
     wb.Workbook = { Views: [{ RTL: true }] };
-    var ex = S.rexam === 'final' ? 'النتائج_النهائية' : C.toLatin(C.exam(S.rexam).short).replace(/ (\d)/g, '$1').replace(/\s+/g, '_');
+    var ex = S.rexam === 'final' ? 'النتائج_النهائية' : SEM_NAME[S.rexam] ? SEM_NAME[S.rexam].replace(/\s+/g, '_') : C.toLatin(C.exam(S.rexam).short).replace(/ (\d)/g, '$1').replace(/\s+/g, '_');
     var name = 'درجات_شعبة_' + S.sec + '_' + ex + '_' + C.toLatin(S.year) + '.xlsx';
     try { XLSX.writeFile(wb, name); toast('صُدِّر الملف ' + name); }
     catch (er) { toast('تعذّر تنزيل الملف في هذا المتصفح', true); }
   }
   function pfl(x) { return C.isFail(x) ? '<span class="fl">' + F(x) + '</span>' : F(x); }
+  var SEM_NAME = { f1: 'نتيجة الفصل الأول', f2: 'نتيجة الفصل الثاني' };
   function paper() {
     var list = activeIn(S.sec), st = S.settings;
-    var isFinal = S.rexam === 'final';
-    var title = isFinal ? 'النتائج النهائية' : C.exam(S.rexam).name;
+    var isFinal = S.rexam === 'final', isSem = SEM_NAME[S.rexam];
+    var title = isFinal ? 'النتائج النهائية' : isSem || C.exam(S.rexam).name;
     var head = '<h2>' + esc(st.school) + '</h2><div class="meta">مادة ' + esc(st.subject) + ' · الصف ' + esc(st.grade) + ' · <b>شعبة ' + S.sec + '</b><br>' + title + ' · ' + E(S.year) + '</div>';
     var sign = '<div class="sign"><span>' + esc(st.teacher) + '</span><span>التوقيع: ..............</span></div>';
     if (!list.length) return head + '<p class="empty-p">لا توجد طالبات فعّالات في هذه الشعبة.</p>' + sign;
     var body, sum, X = { title: title, head: [], rows: [], sums: [] };
     S.xrep = X;
     function num(x) { return C.isNum(x) ? Math.round(x * 100) / 100 : ''; }
-    if (!isFinal && C.exam(S.rexam).opt) {
+    if (isSem) {
+      var sn = S.rexam === 'f2' ? 2 : 1, sp = 0, sf = 0, si = 0, sx = 0;
+      X.head = ['ت', 'اسم الطالبة', 'الشهر الأول', 'الشهر الثاني', 'الدفتر والمشاركة', 'المعدل'];
+      body = '<table class="tight"><thead><tr>' + X.head.map(function (h, i) { return '<th' + (i === 1 ? ' class="nm"' : '') + '>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + list.map(function (s, i) {
+        var q = C.semesterParts(S.grades[s.id], sn), d = function (x) { return C.isNum(x) ? pfl(x) : '—'; };
+        if (!C.isNum(q.avg)) si++; else if (q.avg < 50) sf++; else sp++;
+        if (q.up) sx++;
+        X.rows.push([i + 1, s.name, num(q.a), num(q.b), num(q.w), num(q.avg)]);
+        return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td><td>' + d(q.a) + (q.up === 'a' ? ' *' : '') + '</td><td>' + d(q.b) + (q.up === 'b' ? ' *' : '') + '</td><td>' + d(q.w) + '</td><td>' + d(q.avg) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+      X.sums = [['عدد الطالبات', list.length], ['الناجحات', sp], ['الراسبات', sf]].concat(si ? [['غير مكتملة', si]] : []);
+      sum = '<span>عدد الطالبات: ' + H(list.length) + '</span><span>الناجحات: ' + H(sp) + '</span><span>الراسبات: ' + H(sf) + '</span>' + (si ? '<span>غير مكتملة: ' + H(si) + '</span>' : '') +
+        '<span style="flex-basis:100%;text-align:center">المعدل = (الشهر الأول + الشهر الثاني + الدفتر والمشاركة) ÷ ٣' + (sx ? '<br>* احتُسب النظري الثالث بدل النظري الأقل' : '') + '</span>';
+    } else if (!isFinal && C.exam(S.rexam).work) {
+      var ew = C.exam(S.rexam), wi = 0;
+      X.head = ['ت', 'اسم الطالبة'].concat(ew.parts.map(function (p) { return p.label + ' ' + C.WORK_MONTHS[p.mon]; })).concat(['المجموع']);
+      body = '<table class="tight"><thead><tr><th rowspan="2">ت</th><th class="nm" rowspan="2">اسم الطالبة</th>' + C.WORK_MONTHS.map(function (m) { return '<th colspan="2">' + m + '</th>'; }).join('') + '<th rowspan="2">المجموع</th></tr><tr>' + ew.parts.map(function (p) { return '<th>' + p.label + '</th>'; }).join('') + '</tr></thead><tbody>' + list.map(function (s, i) {
+        var rec = (S.grades[s.id] || {})[ew.key], t = C.examTotal(ew.key, rec);
+        if (t === null) wi++;
+        X.rows.push([i + 1, s.name].concat(ew.parts.map(function (p) { return rec ? num(rec[p.k]) : ''; })).concat([t === null ? (rec ? 'غير مكتمل' : '') : num(t)]));
+        return '<tr><td>' + H(i + 1) + '</td><td class="nm">' + esc(s.name) + '</td>' + ew.parts.map(function (p) { return '<td>' + (rec && C.isNum(rec[p.k]) ? F(rec[p.k]) : '—') + '</td>'; }).join('') + '<td>' + (t === null ? (rec ? '<span class="pw">غير مكتمل</span>' : '—') : pfl(t)) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+      X.sums = [['عدد الطالبات', list.length], ['غير مكتملة', wi]];
+      sum = '<span>عدد الطالبات: ' + H(list.length) + '</span>' + (wi ? '<span>غير مكتملة: ' + H(wi) + '</span>' : '');
+    } else if (!isFinal && C.exam(S.rexam).opt) {
       var e3 = C.exam(S.rexam), upN = 0;
       list = list.filter(function (s) { return C.theory((S.grades[s.id] || {})[e3.key]) !== null; });
       if (!list.length) return head + '<p class="empty-p">لا توجد درجات امتحان ثالث في هذه الشعبة.</p>' + sign;
